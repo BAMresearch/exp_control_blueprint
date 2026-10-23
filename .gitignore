@@ -9,3 +9,7 @@ command_mappings.md
 IKA_magnetic_stirrer.py
 sample_extractor.py
 magnetic_stirrer copy.py
+BESSY_Oct2026.py
+*.zip
+Raman_salt_automation.py
+additive_extractor.py

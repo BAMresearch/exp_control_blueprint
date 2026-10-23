@@ -230,7 +230,7 @@ def _peristaltic_direction(
         to_node=pump_name,
     )
     if incoming_direction is not None:
-        return _opposite_pump_direction(incoming_direction)
+        return incoming_direction #_opposite_pump_direction(incoming_direction)
 
     pump_neighbors = [
         neighbor
@@ -1101,7 +1101,7 @@ def heat_reactor(
     reactor: str = "reactor",
     topology: exp_topology.SetupTopology | None = None,
     wait_for_temp: bool = False,
-    tolerance: float = 0,
+    tolerance: float = 1,
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
@@ -1132,7 +1132,7 @@ def stir_reactor(
     reactor: str = "reactor",
     topology: exp_topology.SetupTopology | None = None,
     wait_for_rpm: bool = False,
-    tolerance: int = 0,
+    tolerance: int = 50,
 ) -> Any:
     setup = _setup(topology)
     hotplate = _reactor_hotplate_name(setup, reactor)
@@ -1523,7 +1523,7 @@ def start_heating(
     hotplate: str | Any = "stirring_plate",
     topology: exp_topology.SetupTopology | None = None,
     wait_for_temp: bool = False,
-    tolerance: float = 0,
+    tolerance: float = 1,
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
@@ -1559,7 +1559,7 @@ def heat_for_time(
     hotplate: str | Any = "stirring_plate",
     topology: exp_topology.SetupTopology | None = None,
     wait_for_temp: bool = False,
-    tolerance: float = 0,
+    tolerance: float = 1,
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
@@ -1606,7 +1606,7 @@ def start_stirring(
     hotplate: str | Any = "stirring_plate",
     topology: exp_topology.SetupTopology | None = None,
     wait_for_rpm: bool = False,
-    tolerance: int = 0,
+    tolerance: int = 50,
 ) -> Any:
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)

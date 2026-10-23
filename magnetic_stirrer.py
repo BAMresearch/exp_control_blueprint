@@ -114,9 +114,9 @@ class IkaLabDevice:
     def wait_for_temperature(
         self,
         target_temp=0,
-        tolerance=0,
-        timeout=1800,
-        poll_interval=2,
+        tolerance=1,
+        timeout=3600,
+        poll_interval=1,
     ):
         """Start heating and block until the probe reaches the target temperature."""
         return self._wait_for_value(
@@ -132,7 +132,7 @@ class IkaLabDevice:
     def wait_for_stir(
         self,
         target_rpm=None,
-        tolerance=0,
+        tolerance=50,
         timeout=30,
         poll_interval=1,
     ):
@@ -274,9 +274,9 @@ class simIkaLabDevice:
     def wait_for_temperature(
         self,
         target_temp=0,
-        tolerance=0,
+        tolerance=1,
         timeout=180,
-        poll_interval=2,
+        poll_interval=1,
     ):
         self.start_heating(target_temp)
         return self.probe_temperature
@@ -284,7 +284,7 @@ class simIkaLabDevice:
     def wait_for_stir(
         self,
         target_rpm=None,
-        tolerance=0,
+        tolerance=50,
         timeout=30,
         poll_interval=1,
     ):
@@ -293,7 +293,7 @@ class simIkaLabDevice:
         self.start_stirring(int(target_rpm))
         return self.stir_rate
 
-    def wait_until_temperature_stable(self, time_out=1800):
+    def wait_until_temperature_stable(self, time_out=3600):
         return True
 
     @property

@@ -672,7 +672,7 @@ class simPUMP:
             self.CW = CW
         else:
             CW = self.CW
-        print(f"pumping at {Speed} rpm for: {Duration}")
+        print(f"pumping {CW} at {Speed} rpm for: {Duration}")
         if Duration != "Keep":
             #time.sleep(Duration) # Duration
             time.sleep(5)

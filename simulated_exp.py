@@ -102,7 +102,7 @@ setup_2 = {
         "valve2": {"reaction_solution": 1, "water_2": 2, "air_2": 3, "waste_2": 4,},
     },
     "connections": [
-        ("valve1", "pump1", {"valve_port_role": "common"}),
+        ("valve1", "pump1", {"valve_port_role": "common"}, {"pump_direction": "CW"}),
         ("pump1", "valve2", {"valve_port_role": "common"}),
         # the pump is connected to both valves via the center port
         # this enables paths from all endpoints of one valve to all others
