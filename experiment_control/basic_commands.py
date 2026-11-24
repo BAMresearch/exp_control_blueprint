@@ -3,10 +3,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-import exp_topology
-from data_logger import DataLogger
+import experiment_control.exp_topology as exp_topology
+from experiment_control.data_logger import DataLogger
 
-# TODO peristaltic_rate_ml_min is calculated through speed and tubing properties, might be implemented later
 
 @dataclass(frozen=True)
 class LiquidMovePlan:

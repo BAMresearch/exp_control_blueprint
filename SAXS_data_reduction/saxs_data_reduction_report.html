@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAXS data reduction pipeline report | BESSY II µSpot</title>
+  
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <!-- MathJax for LaTeX Equations -->
+  <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --bg-primary: #0f172a;
+      --bg-secondary: #1e293b;
+      --bg-card: #1e293b;
+      --border-color: #334155;
+      --border-hover: #475569;
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #38bdf8;
+      --code-bg: #0b1120;
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+      --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.2);
+    }
+
+    [data-theme="light"] {
+      --bg-primary: #f8fafc;
+      --bg-secondary: #ffffff;
+      --bg-card: #ffffff;
+      --border-color: #e2e8f0;
+      --border-hover: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #0284c7;
+      --code-bg: #f1f5f9;
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+      --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      line-height: 1.6;
+      overflow-x: hidden;
+      font-size: 14.5px;
+    }
+
+    /* Layout */
+    .app-container {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar Navigation */
+    .sidebar {
+      width: 270px;
+      background-color: var(--bg-secondary);
+      border-right: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 1.5rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      z-index: 40;
+    }
+
+    .brand {
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .brand-text h2 {
+      font-size: 0.98rem;
+      font-weight: 600;
+      line-height: 1.25;
+      color: var(--text-primary);
+    }
+
+    .brand-text p {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-top: 0.2rem;
+    }
+
+    .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.5rem 0.75rem;
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 0.84rem;
+      font-weight: 500;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+
+    .nav-link:hover, .nav-link.active {
+      color: var(--text-primary);
+      background-color: rgba(148, 163, 184, 0.1);
+      border-color: var(--border-color);
+    }
+
+    .nav-badge {
+      margin-left: auto;
+      font-size: 0.68rem;
+      background: rgba(148, 163, 184, 0.15);
+      color: var(--text-secondary);
+      padding: 0.1rem 0.4rem;
+      border-radius: 4px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Main Content */
+    .main-content {
+      flex: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 2.25rem 2.5rem;
+    }
+
+    /* Top Header */
+    .header {
+      margin-bottom: 2rem;
+      padding-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.2rem 0.6rem;
+      font-size: 0.72rem;
+      font-weight: 500;
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.1);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-color);
+    }
+
+    .header h1 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      line-height: 1.25;
+      margin-bottom: 0.6rem;
+      color: var(--text-primary);
+    }
+
+    .header p {
+      font-size: 0.95rem;
+      color: var(--text-secondary);
+      max-width: 820px;
+    }
+
+    /* Metric Grid */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 2rem;
+    }
+
+    .metric-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      padding: 1rem 1.1rem;
+      border-radius: 8px;
+    }
+
+    .metric-label {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin-bottom: 0.25rem;
+    }
+
+    .metric-value {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .metric-sub {
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      margin-top: 0.2rem;
+    }
+
+    /* Section Styles */
+    .section {
+      margin-bottom: 3rem;
+      scroll-margin-top: 1.5rem;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 1rem;
+    }
+
+    .section-num {
+      width: 26px;
+      height: 26px;
+      background: var(--bg-secondary);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      font-size: 0.78rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .section-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* Cards & Figures */
+    .figure-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 1.25rem;
+    }
+
+    .figure-img-container {
+      width: 100%;
+      background-color: #000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: zoom-in;
+    }
+
+    .figure-img-container img {
+      width: 100%;
+      height: auto;
+      display: block;
+      max-height: 650px;
+      object-fit: contain;
+    }
+
+    .figure-body {
+      padding: 1.1rem 1.25rem;
+    }
+
+    .figure-caption {
+      font-size: 0.88rem;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    .figure-caption strong {
+      color: var(--text-primary);
+    }
+
+    /* Equation Block */
+    .math-block {
+      background-color: var(--code-bg);
+      border: 1px solid var(--border-color);
+      border-left: 3px solid var(--border-hover);
+      border-radius: 6px;
+      padding: 1rem 1.2rem;
+      margin: 1rem 0;
+      overflow-x: auto;
+    }
+
+    .math-title {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-bottom: 0.4rem;
+    }
+
+    /* Parameter Tables */
+    .table-container {
+      overflow-x: auto;
+      margin: 1rem 0;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 0.65rem 0.85rem;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    th {
+      background-color: rgba(148, 163, 184, 0.06);
+      font-weight: 600;
+      color: var(--text-primary);
+      font-size: 0.72rem;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .code-span {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      background-color: rgba(148, 163, 184, 0.12);
+      padding: 0.1rem 0.35rem;
+      border-radius: 3px;
+      color: var(--text-primary);
+    }
+
+    /* Lightbox Modal */
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.9);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+      padding: 1.5rem;
+      cursor: zoom-out;
+    }
+
+    .modal img {
+      max-width: 95%;
+      max-height: 95%;
+      object-fit: contain;
+      border-radius: 4px;
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 3.5rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border-color);
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.78rem;
+    }
+
+    /* Controls */
+    .theme-toggle {
+      position: fixed;
+      bottom: 1.25rem;
+      right: 1.25rem;
+      padding: 0.4rem 0.75rem;
+      border-radius: 6px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      color: var(--text-secondary);
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      z-index: 50;
+    }
+
+    .theme-toggle:hover {
+      color: var(--text-primary);
+      border-color: var(--border-hover);
+    }
+
+    @media (max-width: 992px) {
+      .sidebar {
+        display: none;
+      }
+      .main-content {
+        padding: 1.25rem;
+      }
+    }
+  </style>
+</head>
+<body>
+
+<div class="app-container">
+  <!-- Sticky Sidebar Navigation -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-text">
+        <h2>SAXS data reduction</h2>
+        <p>BESSY II &bull; µSpot</p>
+      </div>
+    </div>
+
+    <ul class="nav-list">
+      <li><a href="#overview" class="nav-link active"><span>Overview and publication figure</span></a></li>
+      <li><a href="#step1" class="nav-link"><span>Step 1: Raw 2D frame</span><span class="nav-badge">#184</span></a></li>
+      <li><a href="#step2" class="nav-link"><span>Step 2: Detector masking</span><span class="nav-badge">7.75%</span></a></li>
+      <li><a href="#step3" class="nav-link"><span>Step 3: Monitor normalization</span><span class="nav-badge">IoniCh</span></a></li>
+      <li><a href="#step4" class="nav-link"><span>Step 4: Transmission and subtraction</span><span class="nav-badge">T_rel</span></a></li>
+      <li><a href="#step4b" class="nav-link"><span>Step 4b: Uncertainty and SNR</span><span class="nav-badge">&sigma;(x,y)</span></a></li>
+      <li><a href="#step5" class="nav-link"><span>Step 5: 2D cake plot</span><span class="nav-badge">(q, &chi;)</span></a></li>
+      <li><a href="#step6" class="nav-link"><span>Step 6: 1D absolute profile</span><span class="nav-badge">I(q) &plusmn; &sigma;</span></a></li>
+      <li><a href="#step7" class="nav-link"><span>Point 7: Kinetic series files</span></a></li>
+      <li><a href="#code" class="nav-link"><span>Point 8: Output files</span></a></li>
+    </ul>
+
+    <div style="margin-top: auto; padding: 0.85rem; background: rgba(148, 163, 184, 0.05); border-radius: 6px; border: 1px solid var(--border-color); font-size: 0.74rem;">
+      <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 0.2rem;">Experiment 2_1</div>
+      <div style="color: var(--text-muted);">Scan #184 vs Background #63</div>
+      <div style="color: var(--text-secondary); margin-top: 0.25rem; font-family: 'JetBrains Mono', monospace;">E = 17.982 keV</div>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    
+    <!-- Top Header -->
+    <header class="header">
+      <div class="header-meta">
+        <span class="tag">Synchrotron SAXS pipeline</span>
+        <span class="tag">Experimental telemetry</span>
+        <span style="font-size: 0.74rem; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;">Dataset: ML_18keV_17th_March_2026.dat</span>
+      </div>
+      <h1>Small-angle X-ray scattering data reduction report</h1>
+      <p>Documentation of the data reduction protocol implemented in Spiger 2.0, covering single-frame reduction for Scan #184 and file index for the in-situ kinetic series across Scans #184 to #292.</p>
+    </header>
+
+    <!-- Metrics Summary Grid -->
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-label">Target sample measurement</div>
+        <div class="metric-value">Scan #184</div>
+        <div class="metric-sub">Frame 1 &bull; 10.0 s (7.33 s live)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Capillary buffer background</div>
+        <div class="metric-value">Scan #63</div>
+        <div class="metric-sub">Frame 1 &bull; 15.0 s (9.37 s live)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Relative transmission ($T_{\mathrm{rel}}$)</div>
+        <div class="metric-value">0.64890</div>
+        <div class="metric-sub">&plusmn; 0.01846 (Dead-time corrected)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Glassy carbon scale ($K_{\mathrm{std}}$)</div>
+        <div class="metric-value">385.20 cm<sup>-1</sup></div>
+        <div class="metric-sub">&plusmn; 6.64 cm<sup>-1</sup> (Absolute scaling)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Active masked pixels</div>
+        <div class="metric-value">7.75%</div>
+        <div class="metric-sub">Dilated gaps + sentinels + spikes</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Kinetic series scope</div>
+        <div class="metric-value">16.15 hrs</div>
+        <div class="metric-sub">Scans #184 &rarr; #292 (206 time points)</div>
+      </div>
+    </div>
+
+    <!-- SECTION 0: Consolidated Publication Figure -->
+    <section id="overview" class="section">
+      <div class="section-header">
+        <div class="section-num">00</div>
+        <h2 class="section-title">Overview and publication figure</h2>
+      </div>
+      
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/Figure_SAXS_Reduction_Pipeline.png')">
+          <img src="publication_figures/Figure_SAXS_Reduction_Pipeline.png" alt="Consolidated SAXS reduction pipeline figure">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 0 | Overview of data reduction protocol.</strong> 
+            <strong>(a)</strong> Raw 2D Eiger 9M detector frame showing module gaps and beamstop with the composite mask overlay in cyan.
+            <strong>(b)</strong> Sample frame normalized by incoming photon monitor counts ($I / I_0$).
+            <strong>(c)</strong> Normalized background buffer scattering frame.
+            <strong>(d)</strong> Net sample 2D scattering pattern after transmission attenuation scaling and background subtraction.
+            <strong>(e)</strong> 2D azimuthal cake representation $I(q, \chi)$.
+            <strong>(f)</strong> Calibrated 1D absolute scattering profile $\frac{d\Sigma}{d\Omega}(q)$ in $\text{cm}^{-1}$ displaying total measured data $I_{meas}(q)$ (dotted), capillary background $I_{bkg}(q)$ (dashed), and net profile $I_{sub}(q)$ with shaded $\pm 1\sigma_I$ uncertainty band and sector cuts.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: Step 1 Raw 2D Frame -->
+    <section id="step1" class="section">
+      <div class="section-header">
+        <div class="section-num">01</div>
+        <h2 class="section-title">Step 1: Raw 2D photon count acquisition</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        The experiment utilizes a Dectris Eiger 9M single-photon counting detector ($3269 \times 3110$ pixels) operating with zero readout noise. Data frames are acquired in HDF5 format with bitshuffle/lz4 compression.
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step1_raw_2d_detector.png')">
+          <img src="publication_figures/step1_raw_2d_detector.png" alt="Step 1: Raw 2D detector frame">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 1 | Raw 2D scattering frames.</strong> 
+            <strong>(a)</strong> Sample in-situ flow capillary measurement (#184, frame 1) acquired for $t_{exp} = 10\text{ s}$. 
+            <strong>(b)</strong> Pure capillary buffer background reference (#63, frame 1) acquired for $t_{exp} = 15\text{ s}$.
+            Red crosses mark the direct beam center coordinates $(x = 1638.1, y = 1412.1\text{ pix})$.
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Poisson counting statistics and overflow filtering</div>
+        $$\sigma_{raw}(x, y) = \sqrt{I_{raw}(x, y)}$$
+        $$M_{sat}(x, y) = \begin{cases} 1 & \text{if } I_{raw}(x, y) \ge 4,294,967,000 \text{ (hardware sentinel)} \\ 0 & \text{otherwise} \end{cases}$$
+      </div>
+    </section>
+
+    <!-- SECTION 2: Step 2 Mask Application -->
+    <section id="step2" class="section">
+      <div class="section-header">
+        <div class="section-num">02</div>
+        <h2 class="section-title">Step 2: Detector masking and active area isolation</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        To prevent integration artifacts and pane boundary lines, inactive and defective pixels (inter-module tile boundaries with 2-pixel dilation, beamstop shadows, dead pixels, and hot pixel spikes) are masked in <span class="code-span">Start_rigorous_mask.tiff</span>.
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step2_mask_application.png')">
+          <img src="publication_figures/step2_mask_application.png" alt="Step 2: Detector mask application">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 2 | Detector mask geometry.</strong> 
+            <strong>(a)</strong> Binary mask $M(x, y)$ combining dilated module pane gaps, perimeter margin, dead pixels, hot pixels, and beamstop arm (cyan = masked).
+            <strong>(b)</strong> Detector data area with mask shown in cyan ($787,976$ pixels excluded, corresponding to $7.75\%$ of the sensor area).
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Mask boolean union</div>
+        $$M(x, y) = M_{\text{beamstop}}(x, y) \cup \mathcal{D}_2[M_{\text{gaps}}(x, y)] \cup M_{\text{dead}}(x, y) \cup M_{\text{hot}}(x, y) \cup M_{\text{sat}}(x, y)$$
+      </div>
+    </section>
+
+    <!-- SECTION 3: Step 3 Monitor Normalization -->
+    <section id="step3" class="section">
+      <div class="section-header">
+        <div class="section-num">03</div>
+        <h2 class="section-title">Step 3: Beam flux and monitor normalization</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        Because synchrotron ring current and monochromator alignment decay over time, absolute intensity comparisons require dividing raw photon counts by the upstream ionization chamber monitor (<span class="code-span">IoniCh</span>).
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step3_monitor_normalization.png')">
+          <img src="publication_figures/step3_monitor_normalization.png" alt="Step 3: Monitor normalization">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 3 | Monitor-normalized intensity maps.</strong> 
+            <strong>(a)</strong> Sample frame normalized by $I_{0,sample} = 627,109\text{ monitor counts}$.
+            <strong>(b)</strong> Background buffer frame normalized by $I_{0,bkg} = 973,266\text{ monitor counts}$. Both frames are displayed on identical quantitative scales ($10^{-6}$ to $10^{-1}\text{ counts/monitor}$).
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Monitor normalization and error propagation</div>
+        $$I_{norm}(x, y) = \frac{I_{raw}(x, y)}{I_0}, \quad \sigma_{I_0} = \delta_{perc} \cdot I_0 \quad (\delta_{perc} = 0.02)$$
+        $$\sigma_{norm}^2(x, y) = \left( \frac{\sqrt{I_{raw}(x, y)}}{I_0} \right)^2 + \left( \frac{I_{raw}(x, y) \cdot \sigma_{I_0}}{I_0^2} \right)^2$$
+      </div>
+    </section>
+
+    <!-- SECTION 4: Step 4 Transmission & Subtraction -->
+    <section id="step4" class="section">
+      <div class="section-header">
+        <div class="section-num">04</div>
+        <h2 class="section-title">Step 4: Capillary background subtraction and transmission correction</h2>
+      </div>
+
+      <!-- Step 4 Description -->
+      <p style="color: var(--text-secondary); margin-bottom: 1.25rem;">
+        Azimuthal radial integration is performed directly on the masked raw 2D detector patterns before subtraction to preserve pure Poisson counting statistics. 1D monitor normalization, attenuation correction, and buffer subtraction are executed in reciprocal space ($q$). The 2D differential frame $I_{\mathrm{sub}}(x, y)$ is computed alongside as a qualitative diagnostic tool for spatial alignment and parasitic scatter cancellation.
+      </p>
+
+      <!-- Figure 4a: Quantitative 1D Capillary Background Subtraction -->
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step4_capillary_subtraction_1d.png')">
+          <img src="publication_figures/step4_capillary_subtraction_1d.png" alt="Step 4a: Quantitative 1D capillary background subtraction and signal decomposition">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 4a | Quantitative 1D capillary background subtraction and signal decomposition.</strong> 
+            <strong>(a)</strong> Full 1D scattering profiles showing measured total intensity $I_{\mathrm{meas}}(q)$ (sample in capillary, blue curve), pure capillary background $I_{\mathrm{bkg}}(q)$ (Scan #63, red dashed curve), and net subtracted sample cross-section $I_{\mathrm{sub}}(q) = I_{\mathrm{meas}}(q) - I_{\mathrm{bkg}}(q)$ (green curve) with propagated 1D uncertainty band ($\pm 1\sigma_I$) and shaded net subtracted signal area ($\Delta I$).
+            <strong>(b)</strong> Intermediate and wide-angle detail plotted on a linear scale ($\frac{d\Sigma}{d\Omega}$) showing the capillary amorphous scattering plateau where the background reaches $\approx 85\%$ of the measured total signal, followed by sample diffraction peaks rising above the background.
+            <strong>(c)</strong> Capillary background contribution fraction $f_{\mathrm{bkg}}(q) = \frac{I_{\mathrm{bkg}}(q)}{I_{\mathrm{meas}}(q)} \times 100\%$ revealing where capillary scatter dominates (mid-$q$) versus where the sample dominates (low-$q$ and high-$q$).
+            <strong>(d)</strong> Signal-to-background ratio $\mathrm{SBR}(q) = \frac{I_{\mathrm{sub}}(q)}{I_{\mathrm{bkg}}(q)}$ demonstrating high fidelity with $\mathrm{SBR} \approx 5-10$ at small angles and wide angles.
+          </p>
+        </div>
+      </div>
+
+      <!-- Quantitative Analysis Box -->
+      <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.5rem;">
+        <h3 style="font-size: 1rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.6rem;">
+          Quantitative analysis: how the capillary background is subtracted
+        </h3>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin-bottom: 0.85rem;">
+          In small-angle X-ray scattering experiments of liquids or solutions loaded inside a cylindrical capillary, the total recorded photon count rate includes scattering from the capillary glass walls, air path, and the sample itself. The sample attenuates both the incident beam and the background scattering by its relative transmission $T_{\mathrm{rel}}$.
+        </p>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.85rem; margin-bottom: 0.85rem;">
+          <div style="background: var(--bg-secondary); padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-weight: 600; color: #38bdf8; font-size: 0.82rem; margin-bottom: 0.3rem;">1. Small-angle forward scatter ($q < 0.5\text{ nm}^{-1}$)</div>
+            <div style="font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45;">
+              Nanoscale particulate, pore, and structural scattering strongly dominate. The capillary background represents only <strong>10% – 25%</strong> of the total signal ($\mathrm{SBR} \approx 5-10$).
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary); padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-weight: 600; color: #f87171; font-size: 0.82rem; margin-bottom: 0.3rem;">2. Capillary scatter plateau ($q \approx 0.8 - 4.0\text{ nm}^{-1}$)</div>
+            <div style="font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45;">
+              The sample structural form factor decays to a minimum, and amorphous diffuse scattering from the borosilicate capillary glass dominates, reaching <strong>up to 85.3%</strong> of total measured intensity ($\mathrm{SBR} \approx 0.17$). Precise transmission scaling ($T_{\mathrm{rel}} = 0.6489$) is critical to prevent over- or under-subtraction.
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary); padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-weight: 600; color: #4ade80; font-size: 0.82rem; margin-bottom: 0.3rem;">3. Wide-angle diffraction ($q > 5\text{ nm}^{-1}$)</div>
+            <div style="font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45;">
+              Intermolecular correlation and atomic ordering peaks emerge clearly. The capillary background falls off rapidly, allowing the sample signal to rise back up to <strong>$\mathrm{SBR} \approx 5-8$</strong>.
+            </div>
+          </div>
+        </div>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin: 0;">
+          <strong>Algebraic subtraction factor:</strong> Expressed directly in detector raw counts, the net signal is computed as $I_{\mathrm{sub}}(q) = \frac{K_{\mathrm{std}}}{I_{0,\mathrm{sam}} \cdot T_{\mathrm{rel}}} [ I_{\mathrm{sam}}(q) - c_{\mathrm{bkg}} \cdot I_{\mathrm{bkg}}(q) ]$, where the attenuation-compensated background scale factor is:
+          $$c_{\mathrm{bkg}} = T_{\mathrm{rel}} \cdot \frac{I_{0,\mathrm{sam}}}{I_{0,\mathrm{bkg}}} = 0.648902 \cdot \frac{627109}{973266} = \mathbf{0.41814}$$
+          accounting exactly for the $10\text{ s}$ vs $15\text{ s}$ exposure time ratio ($0.667$) and beam absorption through the specimen ($0.6489$).
+        </p>
+      </div>
+
+      <!-- Empty Beamline Background Explanation -->
+      <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.5rem;">
+        <h3 style="font-size: 1rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.6rem;">
+          Empty beamline background: role and subtraction protocol
+        </h3>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin-bottom: 0.85rem;">
+          The <strong>empty beamline background</strong> (Scan #47 <span class="code-span">AirGlassy_000047</span>, $t_{\mathrm{exp}} = 15\text{ s}$, $I_0 = 915,218$) records instrument scatter without a capillary or sample holder in the beam. It measures parasitic air scattering along the flight path, flight tube window scattering, and beamstop edge flare. Shutter-closed detector dark counts were verified to be strictly zero on the photon-counting Eiger 9M (Scan #61 <span class="code-span">BeamOff_000061</span>).
+        </p>
+        
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; margin-bottom: 0.85rem;">
+          <div style="background: var(--bg-secondary); padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-weight: 600; color: var(--accent); font-size: 0.82rem; margin-bottom: 0.3rem;">1. Inherent cancellation via capillary scan</div>
+            <div style="font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45;">
+              In flow-through capillary geometry, the capillary background measurement (Scan #63 <span class="code-span">CapillaryTop</span>) is positioned directly in the beam path. It already contains both the borosilicate glass scatter and the transmitted empty beamline / air scattering:
+              $$I_{\mathrm{cap}}(q) = I_{\mathrm{glass}}(q) + T_{\mathrm{cap}} \cdot I_{\mathrm{air}}(q)$$
+              Therefore, subtracting the capillary background ($I_{\mathrm{meas}} - T_{\mathrm{rel}} I_{\mathrm{cap}}$) <strong>already and inherently subtracts the empty beamline background</strong>.
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary); padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-weight: 600; color: #ef4444; font-size: 0.82rem; margin-bottom: 0.3rem;">2. Avoiding double-subtraction error</div>
+            <div style="font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45;">
+              The empty beamline scan is <strong>not</strong> subtracted as an additional step. Doing so would subtract the air and beamstop flare twice:
+              $$I_{\mathrm{corrupted}}(q) = I_{\mathrm{meas}}(q) - I_{\mathrm{cap}}(q) - I_{\mathrm{air}}(q)$$
+              This causes severe unphysical deficits ($I < 0$) across intermediate $q$ ($0.4 - 10\text{ nm}^{-1}$, Figure 4b, panel d).
+            </div>
+          </div>
+        </div>
+
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin: 0;">
+          <strong>Decomposition of capillary scattering:</strong> Subtracting the air scan from the capillary scan ($I_{\mathrm{glass}} = I_{\mathrm{cap}} - T_{\mathrm{cap}} I_{\mathrm{air}}$) isolates the pure borosilicate glass scatter, revealing its characteristic amorphous halo at $q \approx 15.5\text{ nm}^{-1}$ (Figure 4b, panel c). At small angles ($q < 0.3\text{ nm}^{-1}$), parasitic air scatter accounts for $>90\%$ of total capillary scatter.
+        </p>
+      </div>
+
+      <!-- Figure 4b: Empty Beamline Background Analysis -->
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step4c_empty_beamline_background.png')">
+          <img src="publication_figures/step4c_empty_beamline_background.png" alt="Step 4b: Empty beamline background comparison and subtraction protocol">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 4b | Empty beamline background comparison and subtraction protocol.</strong> 
+            <strong>(a)</strong> Complete scattering decomposition across full $q$-range: Sample $I_{\mathrm{meas}}(q)$ (blue), capillary buffer $I_{\mathrm{cap}}(q)$ (red dashed), empty beamline / air $I_{\mathrm{air}}(q)$ (amber dash-dot), net sample $I_{\mathrm{sub}}(q)$ (green solid), and detector dark noise $I_{\mathrm{dark}}(q) \approx 0$ (gray dotted).
+            <strong>(b)</strong> Low-$q$ regime ($0.1 - 2.0\text{ nm}^{-1}$): Air scatter accounts for over 90% of the capillary background at low angles, demonstrating why capillary subtraction cleanly cancels beamline parasitic flares.
+            <strong>(c)</strong> Physical decomposition of capillary buffer into transmitted air background ($T_{\mathrm{cap}} \cdot I_{\mathrm{air}}$) and isolated borosilicate glass ($I_{\mathrm{glass}} = I_{\mathrm{cap}} - T_{\mathrm{cap}} I_{\mathrm{air}}$), displaying the amorphous glass peak at $q \approx 15.5\text{ nm}^{-1}$.
+            <strong>(d)</strong> Demonstration of double-subtraction avoidance: Correct single capillary subtraction ($I_{\mathrm{meas}} - I_{\mathrm{cap}}$, green) vs erroneous double subtraction ($I_{\mathrm{meas}} - I_{\mathrm{cap}} - I_{\mathrm{air}}$, red dashed), which drops into negative counts across $q = 0.4 - 10\text{ nm}^{-1}$.
+          </p>
+        </div>
+      </div>
+
+      <!-- Figure 4c: 2D Diagnostic Subtraction -->
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step4_background_subtraction_2d.png')">
+          <img src="publication_figures/step4_background_subtraction_2d.png" alt="Step 4c: Background subtraction and transmission correction">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 4c | Transmission scaling and 2D diagnostic subtraction.</strong> 
+            <strong>(a)</strong> Attenuation-corrected sample frame: $\frac{I_{\mathrm{sample}}}{I_0 \cdot T_{\mathrm{rel}}}$.
+            <strong>(b)</strong> Pure capillary buffer background: $\frac{I_{\mathrm{bkg}}}{I_{0,\mathrm{bkg}}}$.
+            <strong>(c)</strong> 2D net sample scattering pattern $I_{\mathrm{sub}}(x, y)$ plotted on a symmetric logarithmic scale for qualitative inspection of parasitic capillary scatter cancellation.
+          </p>
+        </div>
+      </div>
+
+      <!-- Detector Physics: ROI3 Livetime Correction & Pulse Pileup -->
+      <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.5rem;">
+        <h3 style="font-size: 1rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.6rem;">
+          Detector physics: ROI3 livetime correction and pulse pileup
+        </h3>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin-bottom: 0.85rem;">
+          The transmitted direct beam is recorded by an energy-dispersive X-ray fluorescence detector / multi-channel analyzer (MCA) focused on peak <span class="code-span">roi3</span>.
+          At synchrotron flux densities, incoming X-ray photons arrive closely spaced in time. If a photon arrives within the finite pulse-shaping and analog-to-digital processing time ($\tau_{\mathrm{dead}}$) of a preceding event, <strong>electronic pulse pileup</strong> occurs.
+        </p>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin-bottom: 0.85rem;">
+          During pileup processing, the acquisition hardware is incapacitated from registering new pulses, resulting in detector dead time ($t_{\mathrm{dead}} = t_{\mathrm{sec}} - t_{\mathrm{live}}$). The MCA hardware timer independently clocks both the elapsed clock time ($t_{\mathrm{sec}}$, <span class="code-span">Seconds</span>) and the effective live counting time ($t_{\mathrm{live}}$, <span class="code-span">ltime</span>):
+        </p>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; margin-bottom: 0.85rem;">
+          <div style="background: var(--bg-secondary); padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-size: 0.75rem; color: var(--text-muted);">Sample scan #184 (attenuated beam)</div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.88rem; color: var(--text-primary); margin-top: 0.2rem;">
+              $t_{\mathrm{sec}} = 10.0\text{ s}, \quad t_{\mathrm{live}} = 7.33\text{ s}$<br>
+              $\text{Dead Time} = \mathbf{26.68\%}$
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary); padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border-color);">
+            <div style="font-size: 0.75rem; color: var(--text-muted);">Background scan #63 (empty capillary)</div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.88rem; color: var(--text-primary); margin-top: 0.2rem;">
+              $t_{\mathrm{sec}} = 15.0\text{ s}, \quad t_{\mathrm{live}} = 9.37\text{ s}$<br>
+              $\text{Dead Time} = \mathbf{37.50\%}$
+            </div>
+          </div>
+        </div>
+        <p style="color: var(--text-secondary); font-size: 0.86rem; line-height: 1.55; margin: 0;">
+          <strong>Why this correction is critical:</strong> Because the capillary buffer without sample absorbs less beam, significantly more transmitted photons strike the detector per second, causing <strong>substantially higher pileup and dead time (37.5% vs 26.7%)</strong>. If uncorrected, the background transmitted count rate would be artificially depressed by pileup losses. Correcting $N_{\mathrm{ROI3}}$ by $t_{\mathrm{live}}$ extracts the true incoming event rate $\text{Rate}_{\mathrm{ROI3}} = N_{\mathrm{ROI3}} / t_{\mathrm{live}}$, accurately compensating for pileup effects.
+        </p>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Livetime transmission extraction and 1D subtraction formulas</div>
+        $$T = \frac{N_{\mathrm{ROI3}} \cdot t_{\mathrm{exp}}}{t_{\mathrm{live}} \cdot I_0} \implies T_{\mathrm{sample}} = 0.349127, \quad T_{\mathrm{bkg}} = 0.538027$$
+        $$T_{\mathrm{rel}} = \frac{T_{\mathrm{sample}}}{T_{\mathrm{bkg}}} = \mathbf{0.648902} \pm 0.01846$$
+        $$\text{Quantitative 1D Reduction: } I_{\mathrm{sub}}(q) = K_{\mathrm{std}} \cdot \left[ \frac{I_{\mathrm{sample}}(q)}{I_{0,\mathrm{sample}} \cdot T_{\mathrm{rel}}} - \frac{I_{\mathrm{bkg}}(q)}{I_{0,\mathrm{bkg}}} \right]$$
+        where $K_{\mathrm{std}} = 385.2002\text{ cm}^{-1}$ is the glassy carbon standard scaling factor for absolute intensity calibration.
+      </div>
+    </section>
+
+    <!-- SECTION 4b: Uncertainty Propagation & SNR -->
+    <section id="step4b" class="section">
+      <div class="section-header">
+        <div class="section-num">04b</div>
+        <h2 class="section-title">Step 4b: Analytical error propagation and 2D signal-to-noise mapping</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        Quantification of experimental uncertainties is essential for SAXS modeling, Guinier fits, and Porod invariant calculations. The pipeline implements the analytical error propagation defined in Spiger (<span class="code-span">integrator20.py</span>). Below, 2D spatial uncertainty $\sigma(x, y)$ and pixel SNR maps provide spatial diagnostic insight across the active detector area:
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step4b_uncertainty_and_snr_2d.png')">
+          <img src="publication_figures/step4b_uncertainty_and_snr_2d.png" alt="Step 4d: 2D spatial uncertainty and SNR map">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 4d | 2D spatial uncertainty propagation and pixel-level SNR (diagnostic).</strong> 
+            <strong>(a)</strong> Propagated 2D uncertainty $\sigma(x, y)$ in absolute units $[\mathrm{cm}^{-1}]$ across the active detector area. Uncertainty is highest near the beam center where incident flux and background scatter are concentrated, dropping toward high scattering angles.
+            <strong>(b)</strong> 2D pixel signal-to-noise ratio $\mathrm{SNR}(x, y) = |I_{sub}(x, y)| / \sigma(x, y)$. The central SAXS core achieves high statistical significance ($\mathrm{SNR} > 20$), while the wide-angle diffuse background operates at photon-limited thresholds ($\mathrm{SNR} \sim 1 - 3$).
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Analytical variance propagation formulation (Spiger integrator20.py)</div>
+        $$\text{1D Propagated Variance: } \sigma_{sub}^2(q) = K_{std}^2 \left[ \sigma_{sam,norm}^2(q) + \sigma_{bkg,norm}^2(q) \right] + \sigma_{K_{std}}^2 \left[ I_{sam,norm}(q) - I_{bkg,norm}(q) \right]^2$$
+        $$\sigma_{sam,norm}^2(q) = \underbrace{\left( \frac{\sigma_{sam}(q)}{I_{0,sam} T_{rel}} \right)^2}_{\text{Sample Poisson counting}} + \underbrace{\left( \frac{I_{sam}(q) \sigma_{T_{rel}}}{I_{0,sam} T_{rel}^2} \right)^2}_{\text{Relative transmission error}} + \underbrace{\left( \frac{I_{sam}(q) \sigma_{I_{0,sam}}}{T_{rel} I_{0,sam}^2} \right)^2}_{\text{Sample monitor fluctuation}}$$
+        $$\sigma_{bkg,norm}^2(q) = \underbrace{\left( \frac{\sigma_{bkg}(q)}{I_{0,bkg}} \right)^2}_{\text{Background Poisson counting}} + \underbrace{\left( \frac{I_{bkg}(q) \sigma_{I_{0,bkg}}}{I_{0,bkg}^2} \right)^2}_{\text{Background monitor fluctuation}}$$
+      </div>
+
+      <div style="margin-top: 1.25rem; background: var(--bg-card); border-radius: 6px; border: 1px solid var(--border-color); padding: 1rem;">
+        <h4 style="color: var(--text-primary); margin-bottom: 0.6rem; font-size: 0.9rem;">Experimental error budget summary</h4>
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: left;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--border-color); color: var(--text-muted);">
+                <th style="padding: 0.45rem;">Uncertainty source</th>
+                <th style="padding: 0.45rem;">Measured value / assumption</th>
+                <th style="padding: 0.45rem;">Fractional std dev (&sigma; / &mu;)</th>
+                <th style="padding: 0.45rem;">Primary impact regime</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="padding: 0.45rem; font-weight: 500;">Sample photon counting</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">Poisson (&sigma; = &radic;I<sub>sam</sub>)</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">1/&radic;I<sub>sam</sub> (0.5% - 25%)</td>
+                <td style="padding: 0.45rem;">High-q diffuse scattering, single pixels</td>
+              </tr>
+              <tr>
+                <td style="padding: 0.45rem; font-weight: 500;">Capillary background counting</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">Poisson (&sigma; = &radic;I<sub>bkg</sub>)</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">1/&radic;I<sub>bkg</sub> (0.8% - 30%)</td>
+                <td style="padding: 0.45rem;">Mid-to-high-q buffer subtraction baseline</td>
+              </tr>
+              <tr>
+                <td style="padding: 0.45rem; font-weight: 500;">Relative transmission T<sub>rel</sub></td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">0.64890 &plusmn; 0.00199</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">&approx; 0.31%</td>
+                <td style="padding: 0.45rem;">Low-q scaling and buffer cancellation level</td>
+              </tr>
+              <tr>
+                <td style="padding: 0.45rem; font-weight: 500;">Ion chamber monitors (I<sub>0</sub>)</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">I<sub>0,sam</sub>=627109, I<sub>0,bkg</sub>=973266</td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">2.00%</td>
+                <td style="padding: 0.45rem;">Global scale factor between scans</td>
+              </tr>
+              <tr>
+                <td style="padding: 0.45rem; font-weight: 500;">Absolute calibration K<sub>std</sub></td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">385.200 &plusmn; 1.376 cm<sup>-1</sup></td>
+                <td style="padding: 0.45rem; font-family: 'JetBrains Mono', monospace;">0.36%</td>
+                <td style="padding: 0.45rem;">Overall absolute scale (cm<sup>-1</sup>) systematic error</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: Step 5 Cake Plot -->
+    <section id="step5" class="section">
+      <div class="section-header">
+        <div class="section-num">05</div>
+        <h2 class="section-title">Step 5: 2D polar cake transformation</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        Using the detector calibration (<span class="code-span">calib.poni</span>), Cartesian coordinates $(x, y)$ are re-mapped into reciprocal polar coordinates: scattering vector magnitude $q$ and azimuthal angle $\chi$.
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step5_azimuthal_cake_plot.png')">
+          <img src="publication_figures/step5_azimuthal_cake_plot.png" alt="Step 5: 2D azimuthal cake transformation">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 5 | 2D azimuthal cake transformation $I(q, \chi)$.</strong> 
+            The transformation unwraps concentric diffraction rings into vertical lines. Dashed lines illustrate sector integration partitions: Meridian ($45^\circ$ to $135^\circ$, cyan) and Equatorial ($-45^\circ$ to $45^\circ$, lime).
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Reciprocal space vector and solid angle geometry</div>
+        $$q = \frac{4\pi}{\lambda} \sin\left(\frac{2\theta}{2}\right), \quad 2\theta = \arctan\left(\frac{\sqrt{(x-x_0)^2 p_x^2 + (y-y_0)^2 p_y^2}}{D}\right)$$
+        $$\Omega(x, y) = \frac{p_x p_y}{D^2} \cos^3(2\theta) = \frac{p_x p_y}{D^2} \left[ 1 + \left(\frac{r}{D}\right)^2 \right]^{-3/2}$$
+      </div>
+    </section>
+
+    <!-- SECTION 6: Step 6 1D Profile -->
+    <section id="step6" class="section">
+      <div class="section-header">
+        <div class="section-num">06</div>
+        <h2 class="section-title">Step 6: Absolute 1D integration with propagated uncertainties</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        Radial averaging across 2,150 $q$-bins from $q_{min} = 0.089\text{ nm}^{-1}$ to $q_{max} = 42.08\text{ nm}^{-1}$ directly on raw detector frames yields the sample profile $I_{sam}(q)$ and background profile $I_{bkg}(q)$. Subsequent 1D normalization and buffer subtraction produce the calibrated differential scattering cross-section $\frac{d\Sigma}{d\Omega}(q)$ in absolute units ($\text{cm}^{-1}$) with rigorous 1D propagated standard error $\sigma_I(q)$.
+      </p>
+
+      <div class="figure-card">
+        <div class="figure-img-container" onclick="openModal('publication_figures/step6_1d_integrated_profiles.png')">
+          <img src="publication_figures/step6_1d_integrated_profiles.png" alt="Step 6: 1D integrated profiles with uncertainty bands">
+        </div>
+        <div class="figure-body">
+          <p class="figure-caption">
+            <strong>Figure 6 | Calibrated 1D SAXS profiles with uncertainty propagation.</strong> 
+            <strong>Top:</strong> 1D radial scattering curves: Measured total intensity $I_{meas}(q)$ (sample in capillary, light blue dotted), capillary background $I_{bkg}(q)$ (Scan #63, orange dashed), and net radial profile $I_{sub}(q) = I_{meas} - I_{bkg}$ ($0-360^\circ$, blue solid) with shaded $\pm 1\sigma_I$ uncertainty ribbon, Spiger benchmark overlay ($I_{ref}$, black dash-dot), meridian sector ($45-135^\circ$, orange dashed), and equatorial sector ($-45-45^\circ$, green dotted).
+            <strong>Middle:</strong> Residual difference against Spiger benchmark <span class="code-span">Iq_000166</span> (black curve) bounded within the shaded $\pm 1\sigma$ uncertainty envelope (mean residual $< 0.02\text{ cm}^{-1}$).
+            <strong>Bottom:</strong> Relative percentage uncertainty $\frac{\sigma_I(q)}{|I(q)|} \times 100\%$ (purple curve). Across the primary SAXS regime ($0.15 \le q \le 30\text{ nm}^{-1}$), relative errors remain below the 5% threshold line (green dotted).
+          </p>
+        </div>
+      </div>
+
+      <div class="math-block">
+        <div class="math-title">Azimuthal radial averaging and 1D subtraction formulation</div>
+        $$I_{raw}(q_k) = \frac{\sum_{i \in \text{bin } k} w_i \cdot I_{raw}(x_i, y_i)}{\sum_{i \in \text{bin } k} w_i}, \quad \sigma_{raw}^2(q_k) = \frac{\sum_{i \in \text{bin } k} w_i^2 \cdot I_{raw}(x_i, y_i)}{\left( \sum_{i \in \text{bin } k} w_i \right)^2}$$
+        $$\text{1D Buffer Subtraction: } I_{sub}(q_k) = K_{std} \cdot \left[ \frac{I_{raw,sam}(q_k)}{I_{0,sam} \cdot T_{rel}} - \frac{I_{raw,bkg}(q_k)}{I_{0,bkg}} \right]$$
+        $$\sigma_{sub}^2(q_k) = K_{std}^2 \left[ \sigma_{norm,sam}^2(q_k) + \sigma_{norm,bkg}^2(q_k) \right] + \sigma_{K_{std}}^2 \left[ I_{norm,sam}(q_k) - I_{norm,bkg}(q_k) \right]^2$$
+      </div>
+    </section>
+
+    <!-- SECTION 7: Kinetic Series Files -->
+    <section id="step7" class="section">
+      <div class="section-header">
+        <div class="section-num">07</div>
+        <h2 class="section-title">Point 7: Kinetic series data files</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        The in-situ flow-through series across Scans #184 to #292 (3,134 frames, 16.15 hours) is stored in the reduced data hierarchy:
+      </p>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Dataset path</th>
+              <th>Format</th>
+              <th>Scan range</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_1/Diffraction/HDF5/MultiRed_All/MultiRed_All.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #184 to #274</td>
+              <td>Azimuthal 1D profiles $I(q)$ with uncertainties for Part 1 (0.0 to 11.2 h)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_1/Diffraction/HDF5/MultiRed_Equatorial/MultiRed_Equatorial.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #184 to #274</td>
+              <td>Equatorial sector 1D profiles ($-45^\circ$ to $+45^\circ$)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_1/Diffraction/HDF5/MultiRed_Meridian/MultiRed_Meridian.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #184 to #274</td>
+              <td>Meridian sector 1D profiles ($45^\circ$ to $135^\circ$)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_1/Transmission/Txt/Transmission.txt</span></td>
+              <td>Plain Text</td>
+              <td>Scans #184 to #274</td>
+              <td>Measured transmission coefficients, diode counts, and $I_0$ monitor readings</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_2/Diffraction/HDF5/MultiRed_All/MultiRed_All.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #275 to #292</td>
+              <td>Azimuthal 1D profiles $I(q)$ with uncertainties for Part 2 (11.2 to 16.15 h)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_2/Diffraction/HDF5/MultiRed_Equatorial/MultiRed_Equatorial.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #275 to #292</td>
+              <td>Equatorial sector 1D profiles ($-45^\circ$ to $+45^\circ$)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_2/Diffraction/HDF5/MultiRed_Meridian/MultiRed_Meridian.hdf5</span></td>
+              <td>HDF5</td>
+              <td>Scans #275 to #292</td>
+              <td>Meridian sector 1D profiles ($45^\circ$ to $135^\circ$)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">reduced_data/Exp2_2/Transmission/Txt/Transmission.txt</span></td>
+              <td>Plain Text</td>
+              <td>Scans #275 to #292</td>
+              <td>Measured transmission coefficients, diode counts, and $I_0$ monitor readings</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SECTION 8: Publication Output Files -->
+    <section id="code" class="section">
+      <div class="section-header">
+        <div class="section-num">08</div>
+        <h2 class="section-title">Point 8: Publication output files</h2>
+      </div>
+
+      <p style="color: var(--text-secondary); margin-bottom: 0.85rem;">
+        Summary of publication figures and output files generated by the reduction pipeline:
+      </p>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>Output file</th>
+              <th>Format</th>
+              <th>Resolution / type</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="code-span">Figure_SAXS_Reduction_Pipeline.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Multi-panel figure (Panels A to F)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step1_raw_2d_detector.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Raw photon counts for sample and background</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step2_mask_application.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Detector mask overlay and active pixel isolation</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step3_monitor_normalization.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Monitor flux normalization ($I / I_0$)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step4_capillary_subtraction_1d.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Quantitative 1D capillary background subtraction, fraction %, and SBR</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step4c_empty_beamline_background.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Empty beamline background comparison, air scatter decomposition, and double-subtraction avoidance</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step4_background_subtraction_2d.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Transmission attenuation correction and 2D subtraction (diagnostic)</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step4b_uncertainty_and_snr_2d.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>2D spatial uncertainty map and pixel SNR</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step5_azimuthal_cake_plot.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Polar reciprocal space transformation $I(q, \chi)$</td>
+            </tr>
+            <tr>
+              <td><span class="code-span">step6_1d_integrated_profiles.png</span></td>
+              <td>PNG / PDF</td>
+              <td>300 DPI / Vector</td>
+              <td>Absolute 1D intensity profiles with propagated uncertainties</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>Beamline µSpot (myspot), BESSY II &bull; Project Mrc_26</p>
+    </footer>
+
+  </main>
+</div>
+
+<!-- Image Lightbox Modal -->
+<div id="imageModal" class="modal" onclick="closeModal()">
+  <img id="modalImg" src="" alt="Enlarged figure">
+</div>
+
+<!-- Theme Toggle Button -->
+<button class="theme-toggle" onclick="toggleTheme()" title="Toggle dark and light theme">
+  <span id="theme-icon">Theme</span>
+</button>
+
+<script>
+  // Lightbox Modal functions
+  function openModal(src) {
+    const modal = document.getElementById('imageModal');
+    const modalImg = document.getElementById('modalImg');
+    modalImg.src = src;
+    modal.style.display = 'flex';
+  }
+
+  function closeModal() {
+    document.getElementById('imageModal').style.display = 'none';
+  }
+
+  // Close on Escape key
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  // Theme Toggle function
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme');
+    const target = current === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', target);
+  }
+
+  // Active scrollspy for sidebar
+  const sections = document.querySelectorAll('.section');
+  const navLinks = document.querySelectorAll('.nav-link');
+
+  window.addEventListener('scroll', () => {
+    let current = '';
+    sections.forEach(section => {
+      const sectionTop = section.offsetTop;
+      if (pageYOffset >= sectionTop - 150) {
+        current = section.getAttribute('id');
+      }
+    });
+
+    navLinks.forEach(link => {
+      link.classList.remove('active');
+      if (link.getAttribute('href') === `#${current}`) {
+        link.classList.add('active');
+      }
+    });
+  });
+</script>
+
+</body>
+</html>

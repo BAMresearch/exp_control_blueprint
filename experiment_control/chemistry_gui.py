@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from basic_commands import (
+from experiment_control.basic_commands import (
     RunControl,
     add_log_comment,
     cleaning,
@@ -62,7 +62,7 @@ from basic_commands import (
     stop_stirring,
     stop_syringe_pump,
 )
-import exp_topology
+import experiment_control.exp_topology as exp_topology
 
 
 @dataclass

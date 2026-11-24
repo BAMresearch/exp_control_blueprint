@@ -6,15 +6,15 @@
 # GUI import
 from PySide6.QtWidgets import QApplication
 # classes from exp_conrol package
-from chemistry_gui import ChemistryMainWindow, GuiContext
-from exp_recipe import ExperimentRunner, ExperimentQueueRunner, build_recipe
-from exp_topology import build_topology
-from basic_commands import attach_data_logger
+from experiment_control.chemistry_gui import ChemistryMainWindow, GuiContext
+from experiment_control.exp_recipe import ExperimentRunner, ExperimentQueueRunner, build_recipe
+from experiment_control.exp_topology import build_topology
+from experiment_control.basic_commands import attach_data_logger
 #simulated device controller
-from synthesis_devices import simViciValve
-from magnetic_stirrer import simIkaLabDevice as mokka
-from Longer import simPUMP
-from data_logger import DataLogger
+from experiment_control.synthesis_devices import simViciValve
+from experiment_control.magnetic_stirrer import simIkaLabDevice as mokka
+from experiment_control.Longer import simPUMP
+from experiment_control.data_logger import DataLogger
 
 
 class DummyCable:

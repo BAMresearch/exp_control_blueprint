@@ -115,7 +115,7 @@ class IkaLabDevice:
         self,
         target_temp=0,
         tolerance=1,
-        timeout=3600,
+        timeout=None,
         poll_interval=1,
     ):
         """Start heating and block until the probe reaches the target temperature."""
@@ -133,7 +133,7 @@ class IkaLabDevice:
         self,
         target_rpm=None,
         tolerance=50,
-        timeout=30,
+        timeout=None,
         poll_interval=1,
     ):
         """Start stirring and block until the measured speed reaches the target RPM."""
