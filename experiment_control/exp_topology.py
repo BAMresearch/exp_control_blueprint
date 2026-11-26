@@ -14,7 +14,11 @@ from typing import Any, Iterable
 
 
 def format_nested_dict(d: dict, prefix: str = "") -> str:
-    """helper function to print items of nested dictionary topologies"""
+    """Return a tree-formatted representation of a nested dictionary.
+
+    Use prefix for recursive indentation; floating-point values display two
+    decimal places. This function returns text and does not print it.
+    """
     lines = []
 
     items = list(d.items())
@@ -37,7 +41,12 @@ def format_nested_dict(d: dict, prefix: str = "") -> str:
 
 @dataclass(frozen=True)
 class Node:
-    """A named thing in the setup graph."""
+    """Represent a named device or liquid endpoint in the setup graph.
+
+    kind identifies its role, handle holds an optional device driver, metadata
+    stores configuration/inventory, and state stores runtime values. Fields are
+    frozen, but metadata and state dictionaries remain mutable.
+    """
 
     name: str
     kind: str
@@ -47,17 +56,26 @@ class Node:
 
     @property
     def is_device(self) -> bool:
+        """Classify every kind except source, sink, liquid, container, and endpoint as a device.
+        """
         return self.kind not in {"source", "sink", "liquid", "container", "endpoint"}
 
 @dataclass(frozen=True)
 class Connection:
-    """A physical connection (tubing) between two named nodes."""
+    """Represent an undirected link between node names a and b.
+
+    Metadata describes valve ports/roles, pump direction, or other connection
+    properties. Links can represent tubing or device associations such as a
+    reactor's attached hotplate.
+    """
 
     a: str
     b: str
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def other(self, node: str) -> str:
+        """Return the endpoint opposite node; raise TopologyError if node is not on this link.
+        """
         if self.a == node:
             return self.b
         if self.b == node:
@@ -66,7 +84,11 @@ class Connection:
 
 @dataclass(frozen=True)
 class Route:
-    """A resolved path through the setup. Think: Flask, tube, valve, pump, reactor..."""
+    """Store a resolved source-to-destination node sequence and its ordered connections.
+
+    Use valve_steps() for sequential valve operations and as_path() for display.
+    A syringe route may revisit a valve; node names need not be unique.
+    """
 
     source: str
     destination: str
@@ -74,12 +96,16 @@ class Route:
     connections: tuple[Connection, ...]
 
     def valve_positions(self) -> dict[str, int]:
+        """Return the final port per valve; repeated valve steps overwrite earlier positions.
+        """
         positions: dict[str, int] = {}
         for step in self.valve_steps():
             positions[step["valve"]] = step["port"]
         return positions
 
     def valve_steps(self) -> list[dict[str, Any]]:
+        """Return ordered valve/port/adjacent-node dictionaries, preserving repeated selections.
+        """
         steps: list[dict[str, Any]] = []
         for connection in self.connections:
             for valve_name, port in self._connection_valve_ports(connection).items():
@@ -93,6 +119,8 @@ class Route:
         return steps
 
     def as_dict(self) -> dict[str, Any]:
+        """Return source, destination, node sequence, valve steps, and final valve positions.
+        """
         return {
             "source": self.source,
             "destination": self.destination,
@@ -102,11 +130,13 @@ class Route:
         }
     
     def as_path(self) -> str:
+        """Return ordered node names joined by arrows for human-readable route inspection."""
         path_string = " -> ".join(self.nodes)
         return path_string
 
     @staticmethod
     def _connection_valve_ports(connection: Connection) -> dict[str, int]:
+        """Read per-valve port metadata, falling back to the legacy valve/port fields."""
         valve_ports = connection.metadata.get("valve_ports")
         if valve_ports is not None:
             return {str(valve): int(port) for valve, port in valve_ports.items()}
@@ -122,9 +152,16 @@ class TopologyError(ValueError):
     """Raised when a topology cannot be assembled or queried."""
 
 class SetupTopology:
-    """Graph of devices, flasks, liquids, and ports in an experiment setup."""
+    """Model setup connections, device handles, inventories, and runtime state.
+
+    Use build_topology(definition) for dictionary-based construction, or add nodes
+    and connect them explicitly. find_path resolves routes without operating
+    hardware; command helpers consume those routes. Snapshot methods expose the
+    stored model to the GUI and do not generally refresh physical measurements.
+    """
 
     def __init__(self) -> None:
+        """Create an empty graph and a lock-protected registry of active liquid transfers."""
         self.nodes: dict[str, Node] = {}
         self._connections: list[Connection] = []
         self._neighbors: dict[str, list[tuple[str, Connection]]] = {}
@@ -141,7 +178,11 @@ class SetupTopology:
         state: dict[str, Any] | None = None,
         **metadata: Any,
     ) -> None:
-        """create a device-node in the graph"""
+        """Register a uniquely named device, its optional handle, metadata, and initial state.
+
+        kind selects runtime defaults. Duplicate names raise TopologyError; no hardware
+        is initialized by this method.
+        """
         self._add_node(
             Node(
                 name=name,
@@ -163,7 +204,11 @@ class SetupTopology:
         state: dict[str, Any] | None = None,
         **metadata: Any,
     ) -> None:
-        """create a flask-node in the graph; e.g. flask, reactor, waste bucket..."""
+        """Register a liquid source or receiving endpoint with optional inventory in mL.
+
+        contents describes the liquid; volume_ml and max_volume_ml are stored values,
+        not measurements or enforced capacity checks at insertion time.
+        """
         endpoint_metadata = dict(metadata)
         if contents is not None:
             endpoint_metadata["contents"] = contents
@@ -181,7 +226,12 @@ class SetupTopology:
         )
 
     def connect(self, a: str, b: str, **metadata: Any) -> None:
-        """build 'digital' connection between nodes"""
+        """Add an undirected link between existing names a and b.
+
+        Metadata may specify valve ports/roles or pump_direction for a-to-b traversal.
+        Infer a valve leaf role when port is present, otherwise common. Unknown nodes
+        raise TopologyError.
+        """
         if a not in self.nodes:
             raise TopologyError(f"Unknown topology node: {a!r}")
         if b not in self.nodes:
@@ -195,7 +245,13 @@ class SetupTopology:
         self._neighbors.setdefault(b, []).append((a, connection))
 
     def find_path(self, source: str, destination: str) -> Route:
-        """Return the shortest physical route from source to destination."""
+        """Return a shortest route by edge count between named nodes.
+
+        Respect valve leaf/common transitions and permit a syringe pump to revisit
+        the same common-side valve connection. Equal endpoints produce a zero-edge
+        route. Unknown endpoints or an unavailable route raise TopologyError; pump
+        count and transfer feasibility are checked later by the command layer.
+        """
 
         if source not in self.nodes:
             raise TopologyError(f"Source {source!r} cannot be found")
@@ -240,7 +296,11 @@ class SetupTopology:
         raise TopologyError(f"No path found from {source!r} to {destination!r}")
 
     def validate(self) -> None:
-        """check topology for missing connections and other errors"""
+        """Reject an empty graph or isolated non-standalone nodes in a multi-node setup.
+
+        This check does not prove that every node belongs to one connected component
+        or that every route is a valid liquid-transfer route.
+        """
         if not self.nodes:
             raise TopologyError("Topology has no nodes")
         disconnected = [
@@ -263,7 +323,12 @@ class SetupTopology:
         include_state: bool = True,
         strict: bool = False,
     ) -> dict[str, dict[str, Any]]:
-        """returns metadata of given nodes (devices/flasks)"""
+        """Return selected node kinds and metadata, optionally including state and handles.
+
+        node_names=None selects all nodes. Unknown names produce error entries unless
+        strict=True, which raises TopologyError. Returned nested metadata may share
+        objects with the graph; no hardware readings are performed.
+        """
         selected_names = list(self.nodes) if node_names is None else list(node_names)
         result: dict[str, dict[str, Any]] = {}
 
@@ -292,8 +357,10 @@ class SetupTopology:
         include_state: bool = True,
         strict: bool = False,
     ) -> dict[str, dict[str, Any]]:
-        """prints metadata acquired from 'values' function and
-        also returns the same data"""
+        """Print the tree-formatted values() result and return the same dictionary.
+
+        Selection, handle/state inclusion, and strict lookup behavior match values().
+        """
         values = self.values(
             node_names,
             include_handles=include_handles,
@@ -309,8 +376,11 @@ class SetupTopology:
         *,
         strict: bool = False,
     ) -> dict[str, dict[str, Any]]:
-        """finds metadata of given nodes and returns
-        a dictionary of nodes and their values"""
+        """Return shallow copies of selected runtime-state dictionaries.
+
+        Omit node_names to select all nodes. strict=True raises for unknown names;
+        otherwise each unknown name receives an error entry.
+        """
         selected_names = list(self.nodes) if node_names is None else list(node_names)
         result: dict[str, dict[str, Any]] = {}
         for name in selected_names:
@@ -323,7 +393,11 @@ class SetupTopology:
         return result
 
     def node_snapshot(self, name: str, *, strict: bool = False) -> dict[str, Any]:
-        """collects current metadata of a given node"""
+        """Return JSON-compatible node metadata, state, capabilities, and available actions.
+
+        Replace an attached logger object with its name. Unknown names yield an error
+        entry unless strict=True. Read stored model values without polling the device.
+        """
         if name not in self.nodes:
             if strict:
                 raise TopologyError(f"Unknown topology node: {name!r}")
@@ -354,6 +428,11 @@ class SetupTopology:
         mirror_to_metadata: bool = False,
         **extra_values: Any,
     ) -> dict[str, Any]:
+        """Merge values and keyword fields into a named node and return a state copy.
+
+        Keyword fields take precedence. Mirror changes into metadata for endpoints
+        or when mirror_to_metadata=True. Unknown nodes raise TopologyError.
+        """
         if name not in self.nodes:
             raise TopologyError(f"Unknown topology node: {name!r}")
         payload = {}
@@ -371,7 +450,12 @@ class SetupTopology:
         *,
         experiment_runners: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """collects all currently available data displayed in the GUI"""
+        """Return stored devices, endpoints, loggers, graph, operations, and runner snapshots.
+
+        Supply experiment_runners as a name-to-runner mapping to include execution
+        status. Values are converted for JSON display; this is not a hardware refresh
+        or an atomic snapshot of all independently running workers.
+        """
         devices: dict[str, dict[str, Any]] = {}
         endpoints: dict[str, dict[str, Any]] = {}
         loggers: dict[str, dict[str, Any]] = {}
@@ -426,10 +510,11 @@ class SetupTopology:
         }
 
     def gui_snapshot_json(self, *, indent: int = 2) -> str:
+        """Serialize gui_snapshot() as JSON using indent spaces per nesting level."""
         return json.dumps(self.gui_snapshot(), indent=indent)
 
     def graph_snapshot(self) -> dict[str, Any]:
-        """Return the physical graph and any transfers currently in progress."""
+        """Return graph nodes, connection metadata, and copies of active-transfer records."""
 
         with self._active_transfer_lock:
             active_transfers = [
@@ -456,7 +541,10 @@ class SetupTopology:
         }
 
     def begin_liquid_transfer(self, route: Route, volume_ml: float) -> int:
-        """Publish an executing liquid route for live user interfaces."""
+        """Publish a route and requested mL volume for visualization; return its unique ID.
+
+        Call end_liquid_transfer with that ID when execution finishes or fails.
+        """
 
         with self._active_transfer_lock:
             self._active_transfer_counter += 1
@@ -471,10 +559,12 @@ class SetupTopology:
         return transfer_id
 
     def end_liquid_transfer(self, transfer_id: int) -> None:
+        """Remove a transfer visualization by ID; ignore IDs that are already absent."""
         with self._active_transfer_lock:
             self._active_transfers.pop(transfer_id, None)
 
     def _add_node(self, node: Node) -> None:
+        """Insert a node by its unique name, raising TopologyError on duplicates."""
         if node.name in self.nodes:
             raise TopologyError(f"Duplicate topology node: {node.name!r}")
         self.nodes[node.name] = node
@@ -482,6 +572,7 @@ class SetupTopology:
     def _add_default_valve_role(
         self, a: str, b: str, metadata: dict[str, Any]
     ) -> dict[str, Any]:
+        """Populate missing valve-role metadata from explicit roles or port presence."""
         valves = [
             name
             for name in (a, b)
@@ -511,6 +602,7 @@ class SetupTopology:
         previous_connection: Connection | None,
         next_connection: Connection,
     ) -> bool:
+        """Return whether consecutive edges would cross directly between two valve leaves."""
         if self.nodes[current].kind != "valve" or previous_connection is None:
             return False
 
@@ -526,6 +618,7 @@ class SetupTopology:
         previous_connection: Connection | None,
         next_connection: Connection,
     ) -> bool:
+        """Allow a syringe pump to return along the same edge to a valve common port."""
         if previous_connection is None:
             return False
         if self.nodes[current].kind != "syringe_pump":
@@ -539,6 +632,8 @@ class SetupTopology:
 
     @staticmethod
     def _valve_role(connection: Connection, valve_name: str) -> str | None:
+        """Read the specified valve's leaf/common role from current or legacy edge metadata.
+        """
         valve_roles = connection.metadata.get("valve_roles", {})
         if valve_name in valve_roles:
             return valve_roles[valve_name]
@@ -548,13 +643,18 @@ class SetupTopology:
 
 
 def build_topology(definition: dict[str, Any]) -> SetupTopology:
-    """
-    Build a topology from a human-editable dictionary.
+    """Build and validate a SetupTopology from a configuration dictionary.
 
-    Expected keys:
-        devices: mapping of device name to metadata
-        endpoints: mapping of endpoint name to metadata
-        connections: iterable of pairs, or dictionaries with "from"/"to" keys
+    definition accepts devices and endpoints mappings keyed by unique node names;
+    device specifications may include kind, handle, state, and arbitrary metadata.
+    valve_ports maps each valve to named port specifications: either a number or
+    {"port": number, "connects_to": node_name}. Missing port targets become endpoints.
+    connections accepts node pairs, pairs with metadata dictionaries, or dictionaries
+    with from/to keys. Valve links infer leaf/common roles where omitted.
+
+    The returned topology stores supplied handles without initializing hardware.
+    Invalid connections, duplicate names, or isolated nodes raise TopologyError.
+    Use setup.find_path(source, destination) to inspect connectivity.
     """
 
     topology = SetupTopology()
@@ -617,6 +717,7 @@ def build_topology(definition: dict[str, Any]) -> SetupTopology:
     return topology
 
 def _normalize_spec(spec: Any) -> dict[str, Any]:
+    """Copy a metadata dictionary, convert None to {}, or wrap a device object as handle."""
     if spec is None:
         return {}
     if isinstance(spec, dict):
@@ -657,6 +758,8 @@ def _initial_node_state(
     metadata: dict[str, Any],
     state: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    """Merge kind defaults, recognized metadata state fields, and explicit state in that order.
+    """
     initial_state = _default_node_state(kind, None)
     for key, value in metadata.items():
         if key in _STATE_METADATA_KEYS:
@@ -666,6 +769,7 @@ def _initial_node_state(
     return initial_state
 
 def _default_node_state(kind: str, state: dict[str, Any] | None) -> dict[str, Any]:
+    """Return initial runtime fields for a device kind, overridden by supplied state."""
     defaults: dict[str, Any] = {}
     if kind == "valve":
         defaults = {
@@ -715,6 +819,7 @@ def _default_node_state(kind: str, state: dict[str, Any] | None) -> dict[str, An
     return merged
 
 def _node_capabilities(node: Node) -> list[str]:
+    """List capabilities implied by a node kind and any attached logger."""
     capabilities: list[str] = []
     if node.kind == "valve":
         capabilities.extend(["read_state", "set_position"])
@@ -748,6 +853,7 @@ def _node_capabilities(node: Node) -> list[str]:
     return capabilities
 
 def _node_manual_actions(node: Node) -> list[str]:
+    """List direct device command names exposed for this node kind in the GUI."""
     if node.kind == "valve":
         return ["set_valve_position"]
     if node.kind == "peristaltic_pump":
@@ -774,6 +880,7 @@ def _node_manual_actions(node: Node) -> list[str]:
     return []
 
 def _node_interactive_actions(node: Node) -> list[str]:
+    """List higher-level transfer, circulation, or logging commands for this node kind."""
     if node.kind == "reactor":
         return ["fill_reactor", "empty_reactor", "cleaning"]
     if node.kind == "measurement_cell":
@@ -785,6 +892,7 @@ def _node_interactive_actions(node: Node) -> list[str]:
     return []
 
 def _global_interactive_actions(topology: SetupTopology) -> dict[str, Any]:
+    """Describe GUI liquid-transfer inputs and selectable endpoint names."""
     transfer_nodes = _liquid_transfer_nodes(topology)
     return {
         "move_liquid": {
@@ -797,6 +905,7 @@ def _global_interactive_actions(topology: SetupTopology) -> dict[str, Any]:
     }
 
 def _liquid_transfer_nodes(topology: SetupTopology) -> list[str]:
+    """List nodes with liquid-handling kinds or volume metadata for transfer selectors."""
     candidates: list[str] = []
     liquid_kinds = {
         "source",
@@ -815,6 +924,7 @@ def _liquid_transfer_nodes(topology: SetupTopology) -> list[str]:
     return candidates
 
 def _experiment_snapshots(experiment_runners: dict[str, Any] | None) -> dict[str, Any]:
+    """Collect runner snapshots by name, returning JSON-compatible values or error entries."""
     if experiment_runners is None:
         return {}
 
@@ -828,6 +938,8 @@ def _experiment_snapshots(experiment_runners: dict[str, Any] | None) -> dict[str
     return snapshots
 
 def _json_safe(value: Any) -> Any:
+    """Recursively convert containers, paths, and unsupported objects to JSON-compatible values.
+    """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
@@ -839,6 +951,7 @@ def _json_safe(value: Any) -> Any:
     return repr(value)
 
 def _normalize_valve_port(port_name: str, spec: Any) -> tuple[int, str]:
+    """Return (port number, target name) from an integer or valve-port specification."""
     if isinstance(spec, dict):
         data = dict(spec)
         if "port" not in data:
@@ -851,6 +964,10 @@ def _normalize_valve_port(port_name: str, spec: Any) -> tuple[int, str]:
     return int(spec), port_name
 
 def _normalize_connection(connection: Any) -> tuple[str, str, dict[str, Any]]:
+    """Return (a, b, metadata) from a connection tuple or from/to dictionary.
+
+    Merge multiple metadata dictionaries in order; malformed input raises TopologyError.
+    """
     if isinstance(connection, dict):
         data = dict(connection)
         try:
@@ -887,7 +1004,7 @@ EXAMPLE_SETUP = {
         "stirring_plate": {"kind": "stirrer"},
     },
     "endpoints": {
-        "water": {"kind": "source", "contents": "water", "volume_ml":999.9999},
+        "water": {"kind": "source", "contents": "water", "volume_ml":1000},
         "waste": {"kind": "container", "volume_ml": 0, "max_volume_ml": 1000},
         # "wasteB": {"kind": "container", "volume_ml": 0, "max_volume_ml": 1000},
         "solutionA": {"kind": "source", "contents": "reaction solutionA"},
@@ -919,10 +1036,14 @@ EXAMPLE_SETUP = {
 }
 
 def example_topology() -> SetupTopology:
+    """Build a fresh topology from EXAMPLE_SETUP without creating device handles."""
     return build_topology(EXAMPLE_SETUP)
 
 def find_path(source: str, destination: str) -> Route:
-    """Compatibility helper for quick experiments with EXAMPLE_SETUP."""
+    """Resolve a route on a fresh EXAMPLE_SETUP topology for demonstration use.
+
+    For an actual experiment, call find_path on its own SetupTopology instance.
+    """
 
     return example_topology().find_path(source, destination)
 

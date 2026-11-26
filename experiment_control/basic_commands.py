@@ -1,14 +1,45 @@
+"""Topology-based commands for liquid handling, temperature control, and logging.
+
+Build a SetupTopology with device handles before issuing hardware commands.
+Volumes are expressed in mL, flow rates in mL/min, temperatures in degrees
+Celsius, and rotation rates in rpm. Time arguments specify their own units.
+Liquid transfers default to planning without hardware execution, but update
+stored volumes unless update_volumes=False. Most direct device commands act
+immediately. See each function for its execution and return-value contract.
+"""
+
+
 import threading
 import time
+
+if __package__:
+    from .validation import finite_number
+else:
+    from validation import finite_number
 from dataclasses import dataclass, field
 from typing import Any
+import math
 
-import experiment_control.exp_topology as exp_topology
-from experiment_control.data_logger import DataLogger
+if __package__:
+    from . import exp_topology as exp_topology
+else:
+    import exp_topology as exp_topology
+if __package__:
+    from .data_logger import DataLogger
+else:
+    from data_logger import DataLogger
 
 
 @dataclass(frozen=True)
 class LiquidMovePlan:
+    """Describe a liquid transfer as a route, ordered actions, and volume changes.
+
+    Returned by move_liquid and reactor transfer helpers. Inspect as_dict() for
+    the complete plan or as_path() for the node sequence. volume_ml is the requested
+    transfer in mL; each volume_changes entry contains a node and signed delta_ml.
+    The frozen dataclass prevents field reassignment, but nested dictionaries remain
+    mutable. Constructing or inspecting a plan does not execute its actions.
+    """
     source: str
     destination: str
     volume_ml: float
@@ -17,6 +48,10 @@ class LiquidMovePlan:
     volume_changes: tuple[dict[str, Any], ...]
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the route, action list, and signed volume changes as a dictionary.
+
+        Nested action dictionaries are shared with this plan; this is not a deep copy.
+        """
         return {
             "source": self.source,
             "destination": self.destination,
@@ -27,35 +62,41 @@ class LiquidMovePlan:
         }
 
     def as_path(self) -> str:
+        """Return the ordered node names joined by arrows for display."""
         return self.route.as_path()
-    
+
     def show_liquids(self) -> list:
+        """Return a list of planned node volume changes in mL, not liquid compositions."""
         return list(self.volume_changes)
 
 class CommandError(ValueError):
-    """Raised when a liquid move cannot be planned or executed."""
+    """Report an invalid command argument, topology requirement, or device operation."""
 
 class CommandAborted(RuntimeError):
-    """Raised when a running command is interrupted on purpose."""
+    """Signal cooperative cancellation, optionally carrying an estimated transfer in mL."""
 
     def __init__(self, message: str, *, estimated_volume_ml: float | None = None) -> None:
+        """Store an error message and an optional estimate of liquid already transferred."""
         super().__init__(message)
         self.estimated_volume_ml = estimated_volume_ml
 
 @dataclass
 class RunControl:
-    """
-    enables functionality to interrupt or stop running threads
+    """Share a cancellation event between command workers, recipe runners, and the GUI.
+
+    Pass abort_event to interruptible commands; request_abort() signals cancellation
+    and reset_abort() prepares the controller for a subsequent run.
     """
     abort_event: threading.Event = field(default_factory=threading.Event)
 
     def request_abort(self) -> None:
+        """Signal cancellation to workers that check this controller's abort_event."""
         self.abort_event.set()
 
     def reset_abort(self) -> None:
+        """Clear the cancellation request before starting a new operation."""
         self.abort_event.clear()
 
-##### factory functions #####
 def _plan_liquid_move(
     *,
     setup: exp_topology.SetupTopology,
@@ -65,6 +106,11 @@ def _plan_liquid_move(
     peristaltic_rate_ml_min: float | None,
     peristaltic_speed: int,
 ) -> LiquidMovePlan:
+    """Build a LiquidMovePlan for a resolved route without calling device handles.
+
+    Select the route's single pump and produce its valve/pump actions and endpoint
+    volume deltas. Unsupported pump configurations raise CommandError.
+    """
     pump_name = _single_pump_name(setup, route)
     pump = setup.nodes[pump_name]
 
@@ -106,6 +152,12 @@ def _plan_syringe_actions(
     volume_ml: float,
     rate_ml_min: float,
 ) -> list[dict[str, Any]]:
+    """Return valve, withdrawal (WDR), and infusion (INF) actions for a syringe route.
+
+    volume_ml is in mL and rate_ml_min in mL/min. At least two valve steps are
+    required to select the source for loading and the destination for discharge.
+    """
+    rate_ml_min = _validate_positive_float(rate_ml_min, label="Syringe rate (mL/min)")
     valve_steps = route.valve_steps()
     if len(valve_steps) < 2:
         raise CommandError(
@@ -151,6 +203,11 @@ def _plan_peristaltic_actions(
     rate_ml_min: float | None,
     speed: int | None,
 ) -> list[dict[str, Any]]:
+    """Return valve settings and one timed peristaltic action for a resolved route.
+
+    Resolve direction and calibrated flow, then compute duration_sec from volume_ml
+    and rate_ml_min. This function plans commands without moving hardware.
+    """
     actions = _valve_actions(route.valve_steps())
     direction = _peristaltic_direction(setup, route, pump_name)
     resolved_speed, resolved_rate = _resolve_peristaltic_flow(
@@ -176,6 +233,7 @@ def _plan_peristaltic_actions(
     return actions
 
 def _valve_actions(valve_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert ordered route valve steps into executable set_valve action dictionaries."""
     return [
         {
             "type": "set_valve",
@@ -187,6 +245,7 @@ def _valve_actions(valve_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 def _single_pump_name(setup: exp_topology.SetupTopology, route: exp_topology.Route) -> str:
+    """Return the single distinct pump name on a route; reject zero or multiple pumps."""
     pump_names = [
         name
         for name in route.nodes
@@ -206,6 +265,12 @@ def _peristaltic_direction(
     route: exp_topology.Route,
     pump_name: str,
 ) -> str:
+    """Resolve CW or CCW for a route crossing a peristaltic pump.
+
+    Prefer outgoing, then incoming connection pump_direction metadata. Otherwise
+    use cw_from/cw_to, falling back to the stored neighbor order. Invalid crossings
+    raise CommandError.
+    """
     pump_index = route.nodes.index(pump_name)
     if pump_index == 0 or pump_index == len(route.nodes) - 1:
         raise CommandError(f"Pump {pump_name!r} is not between two route nodes")
@@ -259,6 +324,10 @@ def _connection_pump_direction(
     from_node: str,
     to_node: str,
 ) -> str | None:
+    """Return connection pump_direction for the requested traversal, reversing it as needed.
+
+    Return None if no direction is declared; reject a traversal outside this edge.
+    """
     direction = connection.metadata.get("pump_direction")
     if direction is None:
         return None
@@ -275,22 +344,26 @@ def _connection_pump_direction(
     )
 
 def _normalize_pump_direction(direction: Any) -> str:
+    """Return uppercase CW or CCW; raise CommandError for any other direction."""
     normalized = str(direction).upper()
     if normalized not in {"CW", "CCW"}:
         raise CommandError(f"Pump direction must be 'CW' or 'CCW', got {direction!r}")
     return normalized
 
 def _opposite_pump_direction(direction: str) -> str:
+    """Reverse a previously validated CW or CCW direction."""
     return "CCW" if direction == "CW" else "CW"
 
 def _volume_changes(source: str, destination: str, volume_ml: float) -> list[dict[str, Any]]:
+    """Return source depletion and destination addition dictionaries for volume_ml in mL."""
     return [
         {"node": source, "delta_ml": -volume_ml},
         {"node": destination, "delta_ml": volume_ml},
     ]
 
 def _validate_volume(ml: float) -> float:
-    volume_ml = float(ml)
+    """Convert a volume to float and reject values less than or equal to zero."""
+    volume_ml = finite_number(ml, label="Volume (mL)", error_type=CommandError)
     if volume_ml <= 0:
         raise CommandError("Volume must be greater than 0 mL")
     return volume_ml
@@ -299,11 +372,20 @@ def _validate_volume_changes(
     setup: exp_topology.SetupTopology,
     changes: tuple[dict[str, Any], ...],
 ) -> None:
+    """Check proposed mL deltas against known volumes and capacities without mutation.
+
+    Unknown source/endpoint inventories are permitted. Other withdrawals require
+    a known volume; underflow or capacity overflow raises CommandError.
+    """
     for change in changes:
         node = setup.nodes[change["node"]]
         current_volume = node.metadata.get("volume_ml")
         max_volume = node.metadata.get("max_volume_ml")
         new_volume = None
+        if current_volume is not None:
+            current_volume = finite_number(current_volume, label=f"{node.name} volume (mL)", error_type=CommandError)
+        if max_volume is not None:
+            max_volume = finite_number(max_volume, label=f"{node.name} capacity (mL)", error_type=CommandError)
 
         if current_volume is not None:
             new_volume = float(current_volume) + float(change["delta_ml"])
@@ -330,6 +412,11 @@ def _apply_volume_changes(
     *,
     volume_status: str = "confirmed",
 ) -> None:
+    """Apply signed mL deltas to node metadata and runtime state.
+
+    Create a volume for an unknown receiving node and attach volume_status, normally
+    confirmed or estimated. Unknown source inventories remain unspecified.
+    """
     for change in changes:
         node = setup.nodes[change["node"]]
         new_volume: float | None = None
@@ -359,6 +446,11 @@ def _execute_actions(
     *,
     abort_event: threading.Event | None = None,
 ) -> None:
+    """Execute ordered valve and pump action dictionaries and synchronize node state.
+
+    Check abort_event between actions and during timed peristaltic transfers.
+    Syringe cancellation is checked after the blocking driver call returns.
+    """
     for action in actions:
         _check_abort(abort_event)
         if action["type"] == "set_valve":
@@ -466,11 +558,16 @@ def _execute_peristaltic_action(
     *,
     abort_event: threading.Event | None = None,
 ) -> None:
+    """Run a timed peristaltic action and stop the pump when the wait exits.
+
+    On cancellation, raise CommandAborted with a flow-times-elapsed-time estimate
+    in mL. The action must provide duration_sec, speed, cw, volume_ml, and rate_ml_min.
+    """
     if "duration_sec" not in action:
         raise CommandError(
             "Peristaltic execution needs peristaltic_rate_ml_min to compute duration"
         )
-    duration_sec = float(action["duration_sec"])
+    duration_sec = _validate_positive_float(action["duration_sec"], label="Transfer duration (s)")
     pump.Set_speed(
         Duration="Keep",
         Speed=action["speed"],
@@ -495,6 +592,7 @@ def _execute_peristaltic_action(
             pump.Stop()
 
 def _device_handle(setup: exp_topology.SetupTopology, name: str) -> Any:
+    """Return a named node's device object; raise CommandError when its handle is absent."""
     handle = setup.nodes[name].handle
     if handle is None:
         raise CommandError(f"Node {name!r} has no hardware handle")
@@ -503,12 +601,15 @@ def _device_handle(setup: exp_topology.SetupTopology, name: str) -> Any:
 def _setup(
     topology: exp_topology.SetupTopology | None,
 ) -> exp_topology.SetupTopology:
+    """Return the supplied topology, or build a fresh example topology when omitted."""
     return topology or exp_topology.example_topology()
 
 def _known_volume(setup: exp_topology.SetupTopology, node_name: str) -> float:
+    """Return a node's positive stored volume in mL; reject missing or empty inventories."""
     return _validate_volume(_node_volume(setup, node_name))
 
 def _max_volume(setup: exp_topology.SetupTopology, node_name: str) -> float:
+    """Read a node's positive max_volume_ml; raise CommandError if unavailable."""
     if node_name not in setup.nodes:
         raise CommandError(f"Unknown topology node: {node_name!r}")
 
@@ -521,6 +622,7 @@ def _max_volume(setup: exp_topology.SetupTopology, node_name: str) -> float:
     return _validate_volume(volume)
 
 def _node_volume(setup: exp_topology.SetupTopology, node_name: str) -> float:
+    """Read volume_ml as a float, allowing zero; reject unknown nodes or missing volumes."""
     if node_name not in setup.nodes:
         raise CommandError(f"Unknown topology node: {node_name!r}")
 
@@ -530,13 +632,14 @@ def _node_volume(setup: exp_topology.SetupTopology, node_name: str) -> float:
             f"Cannot infer volume for {node_name!r}; pass ml explicitly or add "
             "'volume_ml' to the topology node."
         )
-    return float(volume)
+    return finite_number(volume, label=f"{node_name} volume (mL)", error_type=CommandError)
 
 def _valve_port_name(
     setup: exp_topology.SetupTopology,
     valve_name: str,
     port: int,
 ) -> str | None:
+    """Find the configured label for a numbered valve port, or return None."""
     for _neighbor, connection in setup._neighbors.get(valve_name, []):
         if connection.metadata.get("valve") != valve_name:
             continue
@@ -550,6 +653,7 @@ def _hotplate_handle(
     hotplate: str | Any,
     topology: exp_topology.SetupTopology,
 ) -> Any:
+    """Resolve a validated hotplate node name, or return a directly supplied device handle."""
     if isinstance(hotplate, str):
         _validate_hotplate_node(topology, hotplate)
         return _device_handle(topology, hotplate)
@@ -559,6 +663,7 @@ def _validate_hotplate_node(
     setup: exp_topology.SetupTopology,
     hotplate: str,
 ) -> None:
+    """Require an existing stirrer, magnetic_stirrer, or hotplate node."""
     if hotplate not in setup.nodes:
         raise CommandError(f"Unknown topology node: {hotplate!r}")
     if setup.nodes[hotplate].kind not in {"stirrer", "magnetic_stirrer", "hotplate"}:
@@ -571,6 +676,7 @@ def _reactor_hotplate_name(
     setup: exp_topology.SetupTopology,
     reactor: str,
 ) -> str:
+    """Return the reactor's sole adjacent hotplate name; reject missing or ambiguous links."""
     if reactor not in setup.nodes:
         raise CommandError(f"Unknown topology node: {reactor!r}")
     if setup.nodes[reactor].kind != "reactor":
@@ -596,6 +702,7 @@ def _circulation_pump_handle(
     pump: str | Any,
     topology: exp_topology.SetupTopology | None,
 ) -> Any:
+    """Resolve a peristaltic node name or accept a directly supplied circulation pump."""
     if isinstance(pump, str):
         setup = _setup(topology)
         if pump not in setup.nodes:
@@ -609,6 +716,7 @@ def _circulation_pump_handle(
     return pump
 
 def _circulation_direction(direction: str | bool) -> bool:
+    """Convert CW/CCW or a Boolean direction into the driver's clockwise flag."""
     if isinstance(direction, bool):
         return direction
 
@@ -619,6 +727,7 @@ def _validate_serial_cable_node(
     setup: exp_topology.SetupTopology,
     cable: str,
 ) -> None:
+    """Require an existing node whose kind is serial_cable."""
     if cable not in setup.nodes:
         raise CommandError(f"Unknown topology node: {cable!r}")
     if setup.nodes[cable].kind != "serial_cable":
@@ -631,11 +740,13 @@ def _sync_serial_cable_values(
     cable: str,
     handle: Any,
 ) -> dict[str, Any]:
+    """Read available RTS/CTS signals, store them on the cable node, and return them."""
     values = _collect_serial_cable_values(handle)
     _update_runtime_state(setup, cable, values)
     return values
 
 def _collect_serial_cable_values(handle: Any) -> dict[str, Any]:
+    """Read RTS/CTS from attributes or legacy accessor methods, omitting failed reads."""
     values: dict[str, Any] = {}
     try:
         values["rts"] = bool(getattr(handle, "rts"))
@@ -654,7 +765,8 @@ def _collect_serial_cable_values(handle: Any) -> dict[str, Any]:
     return values
 
 def _validate_temperature(temp):
-    temp_C = float(temp)
+    """Convert a temperature in degrees Celsius to float and reject negative values."""
+    temp_C = finite_number(temp, label="Temperature (C)", error_type=CommandError)
     if temp_C < 0:
         raise CommandError("Temperature must be equal or greater than 0.0 degC")
     return temp_C
@@ -664,6 +776,10 @@ def _sync_hotplate_values(
     hotplate: str | Any,
     plate: Any,
 ) -> dict[str, Any]:
+    """Read hotplate fields into node state and metadata, returning the collected values.
+
+    Return an empty dictionary when a direct handle is not registered in the topology.
+    """
     node_name = hotplate if isinstance(hotplate, str) else _find_handle_node_name(setup, plate)
     if node_name is None:
         return {}
@@ -673,6 +789,7 @@ def _sync_hotplate_values(
     return values
 
 def _collect_hotplate_values(plate: Any) -> dict[str, Any]:
+    """Collect readable temperature, speed, and activation attributes; omit failed reads."""
     fields = {
         "target_temperature": "target_temperature",
         "probe_temperature": "probe_temperature",
@@ -695,12 +812,15 @@ def _sync_syringe_values(
     pump: str,
     handle: Any,
 ) -> dict[str, Any]:
+    """Copy available syringe volume and cumulative delivery values into the named node."""
     values = _collect_syringe_values(handle)
     if values:
         _update_runtime_state(setup, pump, values)
     return values
 
 def _collect_syringe_values(handle: Any) -> dict[str, Any]:
+    """Collect syringe inventory, capacity, and DIS counters from supported handle attributes.
+    """
     fields = {
         "current_volume_ml": ("position", "volume"),
         "max_volume_ml": ("max_vol",),
@@ -724,6 +844,7 @@ def _find_handle_node_name(
     setup: exp_topology.SetupTopology,
     handle: Any,
 ) -> str | None:
+    """Return the first node holding this exact device object, or None if unregistered."""
     for name, node in setup.nodes.items():
         if node.handle is handle:
             return name
@@ -739,6 +860,11 @@ def _hotplate_logger(
     save_folder: str | None = None,
     verbose: bool = False,
 ) -> DataLogger:
+    """Resolve an attached logger, optionally constructing and registering one.
+
+    The hotplate must belong to the topology. New logger construction creates files;
+    existing loggers retain their configured intervals and output directory.
+    """
     node_name: str | None
     if isinstance(hotplate, str):
         node_name = hotplate
@@ -788,6 +914,7 @@ def _update_runtime_state(
     node_name: str,
     values: dict[str, Any],
 ) -> dict[str, Any]:
+    """Merge values into a node's runtime state and metadata, returning the updated state."""
     return setup.update_node_state(node_name, values, mirror_to_metadata=True)
 
 def _sync_circulation_state(
@@ -795,6 +922,8 @@ def _sync_circulation_state(
     pump: str | Any,
     values: dict[str, Any],
 ) -> dict[str, Any] | None:
+    """Store circulation state for a name or registered handle; return None if unregistered.
+    """
     if not isinstance(pump, str):
         node_name = _find_handle_node_name(setup, pump)
         if node_name is None:
@@ -804,6 +933,7 @@ def _sync_circulation_state(
     return _update_runtime_state(setup, node_name, values)
 
 def _check_abort(abort_event: threading.Event | None) -> None:
+    """Raise CommandAborted if the optional cancellation event has been set."""
     if abort_event is not None and abort_event.is_set():
         raise CommandAborted("Command interrupted by stop request")
 
@@ -813,21 +943,14 @@ def _abortable_sleep(
     abort_event: threading.Event | None = None,
     poll_s: float = 0.1,
 ) -> None:
-    remaining = float(seconds)
+    """Wait for seconds while checking cancellation at intervals of poll_s seconds."""
+    remaining = finite_number(seconds, label="Wait duration (s)", error_type=CommandError)
+    poll_s = _validate_positive_float(poll_s, label="Wait polling interval (s)")
     while remaining > 0:
         _check_abort(abort_event)
         step = min(poll_s, remaining)
         time.sleep(step)
         remaining -= step
-#TODO unused
-def _pump_handle(
-    pump: str,
-    setup: exp_topology.SetupTopology,
-    *,
-    expected_kind: str | None = None,
-) -> Any:
-    _validate_pump_node(setup, pump, expected_kind=expected_kind)
-    return _device_handle(setup, pump)
 
 def _validate_pump_node(
     setup: exp_topology.SetupTopology,
@@ -835,6 +958,7 @@ def _validate_pump_node(
     *,
     expected_kind: str | None = None,
 ) -> None:
+    """Require a named node and, when supplied, its expected pump kind."""
     if pump not in setup.nodes:
         raise CommandError(f"Unknown topology node: {pump!r}")
     if expected_kind is not None and setup.nodes[pump].kind != expected_kind:
@@ -843,11 +967,13 @@ def _validate_pump_node(
         )
 
 def _normalize_manual_pump_direction(direction: str | bool) -> str:
+    """Normalize CW/CCW or True/False into a CW/CCW string for manual pump commands."""
     if isinstance(direction, bool):
         return "CW" if direction else "CCW"
     return _normalize_pump_direction(direction)
 
 def _normalize_syringe_direction(direction: str) -> str:
+    """Normalize withdrawal WDR or infusion INF; reject other direction strings."""
     normalized = str(direction).upper()
     if normalized not in {"WDR", "INF"}:
         raise CommandError(
@@ -856,16 +982,18 @@ def _normalize_syringe_direction(direction: str) -> str:
     return normalized
 
 def _validate_peristaltic_duration(duration: float | str) -> float | str:
+    """Accept a positive duration in seconds or the continuous-operation sentinel Keep."""
     if isinstance(duration, str):
         if duration != "Keep":
             raise CommandError("Peristaltic pump duration must be a number or 'Keep'")
         return duration
-    target_duration = float(duration)
+    target_duration = finite_number(duration, label="Pump duration (s)", error_type=CommandError)
     if target_duration <= 0:
         raise CommandError("Peristaltic pump duration must be greater than 0")
     return target_duration
 
 def _validate_positive_int(value: int, *, label: str) -> int:
+    """Require a positive integer, using label to identify invalid input in CommandError."""
     if not isinstance(value, int) or value <= 0:
         raise CommandError(f"{label} must be a positive integer")
     return value
@@ -878,6 +1006,12 @@ def _resolve_peristaltic_flow(
     rpm: int | None,
     rate_ml_min: float | None,
 ) -> tuple[int, float]:
+    """Return rpm and mL/min from explicit inputs or direction-specific linear calibration.
+
+    Calibration metadata is CW_flow or CCW_flow, containing (reference rpm, mL/min).
+    If both inputs and calibration are absent, return the legacy defaults 999 rpm
+    and 120 mL/min; these are assumptions, not measured calibration.
+    """
     calibration = _peristaltic_calibration(setup, pump_name, direction)
 
     if rpm is not None and rate_ml_min is not None:
@@ -916,6 +1050,7 @@ def _peristaltic_calibration(
     pump_name: str,
     direction: str,
 ) -> tuple[int, float] | None:
+    """Return a validated (rpm, mL/min) pair from CW_flow or CCW_flow, or None."""
     node = setup.nodes[pump_name]
     key = f"{direction}_flow"
     raw_value = node.metadata.get(key)
@@ -926,12 +1061,13 @@ def _peristaltic_calibration(
             f"{pump_name!r} metadata {key!r} must be a 2-item tuple/list like (900, 100)"
         )
 
-    ref_rpm = _validate_positive_int(int(raw_value[0]), label=f"{pump_name} {key} rpm")
+    ref_rpm = _validate_positive_int(int(finite_number(raw_value[0], label=f"{pump_name} calibration rpm", error_type=CommandError)), label=f"{pump_name} {key} rpm")
     ref_rate = _validate_positive_float(float(raw_value[1]), label=f"{pump_name} {key} rate_ml_min")
     return ref_rpm, ref_rate
 
 def _validate_positive_float(value: float, *, label: str) -> float:
-    target_value = float(value)
+    """Convert to float and reject nonpositive values, naming label in the error."""
+    target_value = finite_number(value, label=label, error_type=CommandError)
     if target_value <= 0:
         raise CommandError(f"{label} must be greater than 0")
     return target_value
@@ -951,7 +1087,11 @@ def fill_reactor(
     peristaltic_speed: int | None = None,
     abort_event: threading.Event | None = None,
 ) -> LiquidMovePlan:
-    """Move liquid from a source/container into the reactor."""
+    """Plan or execute transfer of ml from a named source into the reactor.
+
+    Return a LiquidMovePlan. Execution and inventory flags follow move_liquid:
+    execute=False still updates stored volumes unless update_volumes=False.
+    """
 
     setup = _setup(topology)
     return move_liquid(
@@ -980,7 +1120,11 @@ def empty_reactor(
     peristaltic_speed: int | None = None,
     abort_event: threading.Event | None = None,
 ) -> LiquidMovePlan:
-    """Move either a requested volume or the full known reactor volume to waste or given destination."""
+    """Plan or execute withdrawal from a reactor into a named destination.
+
+    Use ml in mL, or omit it to withdraw the full known positive reactor inventory.
+    Return a LiquidMovePlan; execution and volume updates follow move_liquid.
+    """
 
     setup = _setup(topology)
     sample_volume = _known_volume(setup, reactor) if ml is None else _validate_volume(ml)
@@ -1012,13 +1156,25 @@ def cleaning(
     syringe_rate_ml_min: float = 100.0,
     peristaltic_rate_ml_min: float | None = None,
     peristaltic_speed: int | None = None,
-    stir_rpm: int =500,
+    stir_rpm: int | None = 500,
     abort_event: threading.Event | None = None,
 ) -> list[LiquidMovePlan]:
-    """Empty, rinse, wait, and empty the reactor for a number of cycles."""
+    """Run repeated reactor draining, rinsing, waiting, and draining steps.
+
+    Return the ordered LiquidMovePlan objects. Use fill_volume_ml explicitly or
+    fill_fraction times reactor capacity. With execute=True, stir_rpm enables
+    stirring for the procedure; None disables it. wait_seconds is applied even
+    when execute=False. Stored volumes update by default and determine later
+    draining steps, so disabling updates does not simulate an evolving inventory.
+    Cancellation raises CommandAborted; stirring started here is stopped on exit.
+    """
 
     if not isinstance(cycles, int) or cycles < 1:
         raise CommandError("Cleaning cycles must be an integer greater than 0")
+    fill_fraction = _validate_positive_float(fill_fraction, label="Cleaning fill fraction")
+    wait_seconds = finite_number(wait_seconds, label="Cleaning wait (s)", error_type=CommandError)
+    if wait_seconds < 0:
+        raise CommandError("Cleaning wait must be 0 seconds or greater")
     if fill_fraction <= 0:
         raise CommandError("fill_fraction must be greater than 0")
 
@@ -1104,6 +1260,11 @@ def heat_reactor(
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
+    """Start the sole hotplate attached to reactor at temp degrees Celsius.
+
+    Resolve the hotplate through the topology and return its handle. Wait options
+    and tolerance are forwarded to start_heating; this command acts immediately.
+    """
     setup = _setup(topology)
     hotplate = _reactor_hotplate_name(setup, reactor)
     return start_heating(
@@ -1121,6 +1282,7 @@ def stop_reactor_heating(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Stop heating on the reactor's sole attached hotplate and return its handle."""
     setup = _setup(topology)
     hotplate = _reactor_hotplate_name(setup, reactor)
     return stop_heating(hotplate=hotplate, topology=setup)
@@ -1133,6 +1295,10 @@ def stir_reactor(
     wait_for_rpm: bool = False,
     tolerance: int = 50,
 ) -> Any:
+    """Start the reactor's attached stirrer at rpm and return its handle.
+
+    Optionally wait for the measured speed within tolerance rpm, as in start_stirring.
+    """
     setup = _setup(topology)
     hotplate = _reactor_hotplate_name(setup, reactor)
     return start_stirring(
@@ -1148,6 +1314,7 @@ def stop_reactor_stirring(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Stop stirring on the reactor's sole attached hotplate and return its handle."""
     setup = _setup(topology)
     hotplate = _reactor_hotplate_name(setup, reactor)
     return stop_stirring(hotplate=hotplate, topology=setup)
@@ -1167,11 +1334,37 @@ def move_liquid(
     peristaltic_speed: int | None = None,
     abort_event: threading.Event | None = None,
 ) -> LiquidMovePlan:
-    """
-    Plan, and optionally execute, a liquid transfer through the setup topology.
+    """Plan and optionally execute a transfer between named topology nodes.
 
-    By default this returns a dry-run plan and updates known in-memory volumes.
-    Set execute=True to call device handles stored in topology nodes.
+    Args:
+        source: Name of the source node.
+        destination: Name of the receiving node.
+        ml: Positive transfer volume in mL.
+        topology: Setup containing connections, inventory metadata, and device
+            handles. Omission creates a fresh example setup without hardware.
+        execute: Call valve and pump handles when True; otherwise only plan.
+        update_volumes: Apply inventory changes even when execute is False.
+            Set False together with execute=False for an inspection-only plan.
+        syringe_rate_ml_min: Requested syringe flow in mL/min; the driver may cap it.
+        peristaltic_rate_ml_min: Flow in mL/min used to calculate transfer time.
+        peristaltic_speed: Pump speed in rpm. Missing speed or flow is resolved
+            from direction-specific calibration where available; see
+            _resolve_peristaltic_flow for the legacy fallback.
+        abort_event: Optional cooperative cancellation event.
+
+    Returns:
+        LiquidMovePlan containing the route, device actions, and inventory deltas.
+
+    Raises:
+        CommandError: Invalid volume, unsupported pump route, or inventory conflict.
+        exp_topology.TopologyError: A node or valid physical route is unavailable.
+        CommandAborted: Cancellation was requested. An interrupted peristaltic
+            transfer may apply an estimated partial inventory change.
+
+    Example:
+        plan = move_liquid("water", "reactor", 5, topology=setup,
+                           execute=False, update_volumes=False)
+        print(plan.as_path())
     """
 
     setup = _setup(topology)
@@ -1223,19 +1416,26 @@ def start_circulation(
     plateau_time_s: float = 30,
     ramp_time_s: float = 10,
 ) -> Any:
-    """
-    start cyclic rpm changes for a peristaltic pump, typically used for flowing reaction solution
-    through the measurement cell
+    """Start a background speed cycle on a dedicated peristaltic pump and return its handle.
+
+    Accept a topology name or direct handle. direction is CW/CCW or a clockwise
+    Boolean; duration_hours is in hours, plateau_time_s and ramp_time_s in seconds,
+    and speed limits/steps in rpm. Update registered pump state without changing
+    endpoint inventories. Use pause_circulation, resume_circulation, and
+    stop_circulation to control the worker.
     """
     setup = _setup(topology)
     circulation_pump = _circulation_pump_handle(pump, setup)
     direction_bool = _circulation_direction(direction)
-    timer_hours = float(duration_hours)
-    long_step = float(plateau_time_s)
-    short_step = float(ramp_time_s)
+    timer_hours = _validate_positive_float(duration_hours, label="Circulation duration (hours)")
+    long_step = _validate_positive_float(plateau_time_s, label="Plateau duration (s)")
+    short_step = _validate_positive_float(ramp_time_s, label="Ramp duration (s)")
 
     if timer_hours <= 0:
         raise CommandError("Circulation duration_hours must be greater than 0")
+    max_rpm = _validate_positive_int(max_rpm, label="Maximum circulation rpm")
+    min_rpm = _validate_positive_int(min_rpm, label="Minimum circulation rpm")
+    step_rpm = _validate_positive_int(step_rpm, label="Circulation step rpm")
     if max_rpm <= 0 or min_rpm <= 0:
         raise CommandError("Circulation rpm values must be greater than 0")
     if min_rpm > max_rpm:
@@ -1277,6 +1477,8 @@ def pause_circulation(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Pause the pump's speed-cycle worker, synchronize its paused state, and return the handle.
+    """
     setup = _setup(topology)
     circulation_pump = _circulation_pump_handle(pump, setup)
     circulation_pump.pause_variable_rpm()
@@ -1288,6 +1490,7 @@ def resume_circulation(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Resume a paused speed-cycle worker, synchronize state, and return the pump handle."""
     setup = _setup(topology)
     circulation_pump = _circulation_pump_handle(pump, setup)
     circulation_pump.resume_variable_rpm()
@@ -1299,6 +1502,8 @@ def stop_circulation(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Stop and join the speed-cycle worker, clear running state, and return the pump handle.
+    """
     setup = _setup(topology)
     circulation_pump = _circulation_pump_handle(pump, setup)
     circulation_pump.stop_variable_rpm()
@@ -1324,6 +1529,13 @@ def run_peristaltic_pump(
     topology: exp_topology.SetupTopology | None = None,
     execute: bool = True,
 ) -> dict[str, Any]:
+    """Issue a direct pump command and return its resolved settings and stored state.
+
+    Use a topology pump name, rpm and/or calibrated rate_ml_min, and CW/CCW or a
+    Boolean direction. duration is seconds or Keep for continuous operation.
+    execute=False skips hardware but still updates state; endpoint inventories
+    are not tracked. A finite duration may block in the driver.
+    """
     setup = _setup(topology)
     _validate_pump_node(setup, pump, expected_kind="peristaltic_pump")
     pump_handle = _device_handle(setup, pump) if execute else None
@@ -1392,6 +1604,10 @@ def stop_peristaltic_pump(
     topology: exp_topology.SetupTopology | None = None,
     execute: bool = True,
 ) -> dict[str, Any]:
+    """Stop a named peristaltic pump and return its command summary and updated state.
+
+    execute=False updates only stored running, speed, and flow fields.
+    """
     setup = _setup(topology)
     _validate_pump_node(setup, pump, expected_kind="peristaltic_pump")
     pump_handle = _device_handle(setup, pump) if execute else None
@@ -1427,11 +1643,17 @@ def run_syringe_pump(
     topology: exp_topology.SetupTopology | None = None,
     execute: bool = True,
 ) -> dict[str, Any]:
+    """Withdraw (WDR) or infuse (INF) volume_ml at rate_ml_min on a named syringe pump.
+
+    Return command settings and the resulting syringe state. execute=True calls
+    the blocking driver and its capacity check when available. execute=False
+    updates the modeled syringe inventory only; endpoint volumes are not updated.
+    """
     setup = _setup(topology)
     _validate_pump_node(setup, pump, expected_kind="syringe_pump")
     pump_handle = _device_handle(setup, pump) if execute else None
     target_volume = _validate_volume(volume_ml)
-    target_rate = float(rate_ml_min)
+    target_rate = _validate_positive_float(rate_ml_min, label="Syringe rate (mL/min)")
     if target_rate <= 0:
         raise CommandError("Syringe pump rate_ml_min must be greater than 0")
     normalized_direction = _normalize_syringe_direction(direction)
@@ -1493,6 +1715,10 @@ def stop_syringe_pump(
     topology: exp_topology.SetupTopology | None = None,
     execute: bool = True,
 ) -> dict[str, Any]:
+    """Send a stop command to a named syringe pump and return its updated state summary.
+
+    execute=False updates stored state only; this does not reconcile partial volumes.
+    """
     setup = _setup(topology)
     _validate_pump_node(setup, pump, expected_kind="syringe_pump")
     pump_handle = _device_handle(setup, pump) if execute else None
@@ -1526,9 +1752,20 @@ def start_heating(
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
+    """Start a named or directly supplied hotplate at temp degrees Celsius; return its handle.
+
+    With wait_for_temp, block until within tolerance degrees of the target.
+    wait_until_stable additionally calls the optional driver stability method with
+    stable_timeout seconds. Unsupported methods raise CommandError. Refresh
+    registered node values after the operation; heating remains enabled on return.
+    """
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)
     target_temp = _validate_temperature(temp)
+    tolerance = finite_number(tolerance, label="Temperature tolerance", error_type=CommandError)
+    stable_timeout = finite_number(stable_timeout, label="Stability timeout (s)", error_type=CommandError)
+    if tolerance < 0 or stable_timeout < 0:
+        raise CommandError("Temperature tolerance and stability timeout must be nonnegative")
 
     if wait_for_temp:
         if not hasattr(plate, "wait_for_temperature"):
@@ -1562,9 +1799,17 @@ def heat_for_time(
     wait_until_stable: bool = False,
     stable_timeout: float = 60,
 ) -> Any:
+    """Start heating, wait duration seconds, then stop and return the hotplate handle.
+
+    The hold begins after start_heating and any requested target/stability wait.
+    The hold is blocking. A finite, nonnegative duration is validated before
+    heating starts. The finally-based shutdown covers the hold, not startup failures.
     """
-    sets temperature for a hotplate and will keep it for a given timer
-    """
+
+    hold_time = finite_number(duration, label="Heating duration (s)", error_type=CommandError)
+    if hold_time < 0:
+        raise CommandError("Heating duration must be 0 seconds or greater")
+
     plate = start_heating(
         temp,
         hotplate=hotplate,
@@ -1574,9 +1819,6 @@ def heat_for_time(
         wait_until_stable=wait_until_stable,
         stable_timeout=stable_timeout,
     )
-    hold_time = float(duration)
-    if hold_time < 0:
-        raise CommandError("Heating duration must be 0 seconds or greater")
 
     try:
         time.sleep(hold_time)
@@ -1591,6 +1833,8 @@ def stop_heating(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Stop heating on a node name or direct handle, refresh registered state, and return the handle.
+    """
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)
     if not hasattr(plate, "stop_heating"):
@@ -1607,11 +1851,19 @@ def start_stirring(
     wait_for_rpm: bool = False,
     tolerance: int = 50,
 ) -> Any:
+    """Start a named or directly supplied stirrer at a positive integer rpm.
+
+    Optionally block until the measured rate is within tolerance rpm. Return the
+    handle after refreshing registered node state; stirring remains enabled.
+    """
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)
     if not isinstance(rpm, int) or rpm <= 0:
         raise CommandError("Stirring rpm must be a positive integer")
 
+    tolerance = finite_number(tolerance, label="Stirring tolerance (rpm)", error_type=CommandError)
+    if tolerance < 0:
+        raise CommandError("Stirring tolerance must be nonnegative")
     if wait_for_rpm:
         if not hasattr(plate, "wait_for_stir"):
             raise CommandError(f"Hotplate {hotplate!r} does not support wait_for_stir")
@@ -1629,6 +1881,8 @@ def stop_stirring(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> Any:
+    """Stop stirring on a node name or direct handle, refresh registered state, and return the handle.
+    """
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)
     if not hasattr(plate, "stop_stirring"):
@@ -1642,6 +1896,11 @@ def read_hotplate_values(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> dict[str, Any]:
+    """Read supported hotplate attributes and return values synchronized into the topology.
+
+    Temperatures are in degrees Celsius and speeds in rpm. Failed attributes are
+    omitted; an unregistered direct handle yields an empty dictionary.
+    """
     setup = _setup(topology)
     plate = _hotplate_handle(hotplate, setup)
     return _sync_hotplate_values(setup, hotplate, plate)
@@ -1657,6 +1916,12 @@ def start_data_logging(
     save_folder: str | None = None,
     verbose: bool = False,
 ) -> DataLogger:
+    """Start or reuse the hotplate's background DataLogger and return it.
+
+    The name or handle must be registered in topology. For a new logger, intervals
+    are seconds and save_folder selects its output directory; file headers are
+    created immediately. Existing loggers retain their original configuration.
+    """
     setup = _setup(topology)
     node_name = hotplate if isinstance(hotplate, str) else _find_handle_node_name(setup, hotplate)
     logger = _hotplate_logger(
@@ -1687,12 +1952,12 @@ def attach_data_logger(
     save_folder: str | None = None,
     verbose: bool = False,
 ) -> DataLogger:
-    """
-    Attach a logger instance to a hotplate node without starting it.
+    """Attach and return a DataLogger without starting a new logging worker.
 
-    If no logger is provided, one is created from the hotplate handle and stored
-    on the topology node. GUI controls and command helpers will then reuse this
-    attached logger instead of creating a separate one later.
+    Accept a registered hotplate name or handle. If logger is omitted, construct
+    one using the interval settings in seconds and save_folder, creating its files.
+    For a supplied logger, replace on_update with topology-state synchronization
+    and preserve the logger's existing active state and other configuration.
     """
 
     setup = _setup(topology)
@@ -1741,6 +2006,7 @@ def pause_data_logging(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> DataLogger:
+    """Pause an existing hotplate logger, update node logging state, and return the logger."""
     setup = _setup(topology)
     node_name = hotplate if isinstance(hotplate, str) else _find_handle_node_name(setup, hotplate)
     logger = _hotplate_logger(hotplate, setup)
@@ -1758,6 +2024,8 @@ def resume_data_logging(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> DataLogger:
+    """Resume an existing hotplate logger, update node logging state, and return the logger.
+    """
     setup = _setup(topology)
     node_name = hotplate if isinstance(hotplate, str) else _find_handle_node_name(setup, hotplate)
     logger = _hotplate_logger(hotplate, setup)
@@ -1775,6 +2043,10 @@ def stop_data_logging(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> DataLogger:
+    """Stop and join an existing hotplate logger, update state, and return the logger.
+
+    The logger normally writes a final refreshed measurement when it was active.
+    """
     setup = _setup(topology)
     node_name = hotplate if isinstance(hotplate, str) else _find_handle_node_name(setup, hotplate)
     logger = _hotplate_logger(hotplate, setup)
@@ -1793,6 +2065,7 @@ def add_log_comment(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> DataLogger:
+    """Append timestamped comment text to an existing hotplate log and return its logger."""
     logger = _hotplate_logger(hotplate, _setup(topology))
     logger.add_comment(comment)
     return logger
@@ -1805,6 +2078,10 @@ def set_valve_position(
     topology: exp_topology.SetupTopology | None = None,
     execute: bool = True,
 ) -> dict[str, Any]:
+    """Select port 1 through 10 on a named valve and return the command/state summary.
+
+    execute=False changes stored port information without sending a device command.
+    """
     setup = _setup(topology)
     if valve not in setup.nodes:
         raise CommandError(f"Unknown topology node: {valve!r}")
@@ -1847,6 +2124,13 @@ def emergency_stop(
     run_control: RunControl | None = None,
     stop_loggers: bool = True,
 ) -> dict[str, Any]:
+    """Request cancellation and attempt to stop registered runners, devices, and loggers.
+
+    Return lists of objects whose stop paths completed and the shared abort status.
+    Exceptions are suppressed so other objects can still be processed; the result
+    is a software operation report, not independent confirmation of physical state.
+    stop_loggers=False leaves logging enabled.
+    """
     setup = _setup(topology)
     stopped_devices: list[str] = []
     stopped_loggers: list[str] = []
@@ -1922,6 +2206,8 @@ def set_serial_rts(
     cable: str = "serial_cable",
     topology: exp_topology.SetupTopology | None = None,
 ) -> dict[str, Any]:
+    """Set the named cable's RTS output and return available RTS/CTS values after synchronization.
+    """
     setup = _setup(topology)
     _validate_serial_cable_node(setup, cable)
     handle = _device_handle(setup, cable)
@@ -1941,6 +2227,7 @@ def read_serial_cable_values(
     *,
     topology: exp_topology.SetupTopology | None = None,
 ) -> dict[str, Any]:
+    """Read available RTS/CTS signals from a named cable and synchronize its node state."""
     setup = _setup(topology)
     _validate_serial_cable_node(setup, cable)
     handle = _device_handle(setup, cable)
@@ -1949,9 +2236,9 @@ def read_serial_cable_values(
 
 if __name__ == "__main__":
     topo = exp_topology.example_topology()
-    plaen = move_liquid("water", "waste", 20, topology=topo)
-    print(plaen.as_path())
-    print(plaen.show_liquids())
+    move_plan = move_liquid("water", "waste", 20, topology=topo)
+    print(move_plan.as_path())
+    print(move_plan.show_liquids())
     print(topo.nodes["water"].metadata)
     print(topo.nodes["reactor"].metadata["volume_ml"])
 

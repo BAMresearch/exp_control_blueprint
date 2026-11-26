@@ -1,36 +1,67 @@
-# this is an example implementation of a setup with simulated devices.
-# it can be run as is, to test python compatibilities of your system
-# or can be used as a blueprint and be connected to actual hardware 
-# as a starting point for your experiments.
+"""Example experiment configurations using simulated valves, pumps, and a hotplate.
 
-# GUI import
+The module defines two setup dictionaries, recipes, and runners for inspection
+or use through run_demo(). Importing it constructs simulated devices and an
+attached DataLogger, which creates log files. Running it as a script opens the
+Qt controller. Simulation reproduces selected API behavior, not chemical or
+fluid-dynamic behavior, and several device methods retain real-time delays.
+"""
+
 from PySide6.QtWidgets import QApplication
 # classes from exp_conrol package
-from experiment_control.chemistry_gui import ChemistryMainWindow, GuiContext
-from experiment_control.exp_recipe import ExperimentRunner, ExperimentQueueRunner, build_recipe
-from experiment_control.exp_topology import build_topology
-from experiment_control.basic_commands import attach_data_logger
+if __package__:
+    from .chemistry_gui import ChemistryMainWindow, GuiContext
+else:
+    from chemistry_gui import ChemistryMainWindow, GuiContext
+if __package__:
+    from .exp_recipe import ExperimentRunner, ExperimentQueueRunner, build_recipe
+else:
+    from exp_recipe import ExperimentRunner, ExperimentQueueRunner, build_recipe
+if __package__:
+    from .exp_topology import build_topology
+else:
+    from exp_topology import build_topology
+if __package__:
+    from .basic_commands import attach_data_logger
+else:
+    from basic_commands import attach_data_logger
 #simulated device controller
-from experiment_control.synthesis_devices import simViciValve
-from experiment_control.magnetic_stirrer import simIkaLabDevice as mokka
-from experiment_control.Longer import simPUMP
-from experiment_control.data_logger import DataLogger
+if __package__:
+    from .synthesis_devices import simViciValve
+else:
+    from synthesis_devices import simViciValve
+if __package__:
+    from .magnetic_stirrer import simIkaLabDevice
+else:
+    from magnetic_stirrer import simIkaLabDevice
+if __package__:
+    from .Longer import simPUMP
+else:
+    from Longer import simPUMP
+if __package__:
+    from .data_logger import DataLogger
+else:
+    from data_logger import DataLogger
 
 
 class DummyCable:
-    """
-    creation of a decoy cable object for testing purposes
-    
-    Args:
-        name (str): device name for references
+    """Act as a diagnostic stand-in for a serial trigger cable in the demonstration.
+
+    RTS and CTS are mutable Boolean attributes initialized to False and True.
+    Missing methods become printing callables; no electrical connection or
+    automatic RTS-to-CTS coupling is simulated.
     """
     def __init__(self, name):
+        """Store a cable label and initialize simulated CTS=True and RTS=False digital levels.
+        """
         self.name = name
         self.cts = True
         self.rts = False
     def __getattr__(self, name):
+        """Return a diagnostic callable for an otherwise undefined cable attribute."""
         def method(*args, **kwargs):
-            print(f"I'm a DummyCable!\nFunction '{name}' called with args: {args} and kwargs: {kwargs}")
+            """Print the captured cable method invocation and return None."""
+            print(f"Function '{name}' called with args: {args} and kwargs: {kwargs}")
         return method
 
 # 2 multi-way valves for the simulated topology
@@ -41,7 +72,7 @@ transfer_pump = simPUMP(name="pump1")
 # another peristaltic pump for measurements (cirulating liquid through the cell)
 circulation_pump = simPUMP(name="pump2")
 # hotplate connected to the reactor
-plate = mokka(name="plate1")
+plate = simIkaLabDevice(name="plate1")
 # artifical trigger cable for data synchronization. it will not do anything here, but act as a placeholder
 trigger_cable = DummyCable(name="myspot_cable")
 # optional: a data logger for the hotplate with custom settings: name, logging interval, hardware refresh rate
@@ -163,18 +194,11 @@ attach_data_logger(logger=logger, hotplate="plate1", topology=TOPOLOGY)
 # this is how it should be done.
 
 def run_demo() -> None:
-    # runners can be defined here to automatically start experiments at launch.
-    # recipes can be loaded into the GUI and be safely started from there making this workflow optional
-    """runner1 = ExperimentRunner(
-        SIMULATED_EXPERIMENT_A,
-        topology=TOPOLOGY,
-        wait_poll_s=0.2,
-    )
-    runner2 = ExperimentRunner(
-        SIMULATED_EXPERIMENT_B,
-        topology=TOPOLOGY,
-        wait_poll_s=0.2,
-    )"""
+    """Launch the Qt controller with the module's preconstructed simulated setup and runner.
+
+    The example selects its setup, runners, and logger in this module; editing
+    those selections adapts the demonstration. The Qt event loop blocks until exit.
+    """
 
     app = QApplication.instance() or QApplication([])
     context = GuiContext(
@@ -182,14 +206,14 @@ def run_demo() -> None:
         experiment_runners={"run_1": RECIPE_1_RUNNER,},
         #experiment_runners={"run_Q": RECIPE_QUEUE,},
         # decide by commenting which experiments you want to run. single recipes need to be
-        # started manually and individually while a Q will run through all recipes from start to finish
+        # started manually and individually while a Queue will run through all recipes from start to finish
         expert_mode=False,
     )
     window = ChemistryMainWindow(context)
     window.show()
 
     app.exec()
-    # isntantly launching recipes after loading the GUI. again: this is not necessary if you
+    # instantly launching recipes after loading the GUI. again: this is not necessary if you
     # have access to the GUI.
     """runner1.start()
     print("Started:", runner1.snapshot())

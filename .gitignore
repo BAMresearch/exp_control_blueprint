@@ -4,8 +4,6 @@ __pycache__/
 measurement_data/
 testing/
 show_exp.py
-project_handoff.md
-command_mappings.md
 IKA_magnetic_stirrer.py
 sample_extractor.py
 magnetic_stirrer copy.py
@@ -13,4 +11,6 @@ BESSY_Oct2026.py
 *.zip
 Raman_salt_automation.py
 additive_extractor.py
+project_handoff.md
+command_mappings.md
 DEV_NOTES.md

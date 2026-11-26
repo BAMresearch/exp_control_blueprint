@@ -1,14 +1,38 @@
+"""Recipe definitions and cooperative background execution of experiment procedures.
+
+Use build_recipe with a dictionary containing name and steps. Each step names
+an action and supplies its keyword arguments; DEFAULT_ACTIONS maps those names
+to command functions. ExperimentRunner executes one recipe and
+ExperimentQueueRunner executes several sequentially. Execution flags retain
+the defaults of each command, so a recipe is not globally a dry run.
+"""
+
+
 from __future__ import annotations
 
 import inspect
 import threading
 import time
+
+if __package__:
+    from .validation import finite_number
+else:
+    from validation import finite_number
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-import experiment_control.basic_commands as basic_commands
-import experiment_control.exp_topology as exp_topology
-from experiment_control.data_logger import DataLogger
+if __package__:
+    from . import basic_commands as basic_commands
+else:
+    import basic_commands as basic_commands
+if __package__:
+    from . import exp_topology as exp_topology
+else:
+    import exp_topology as exp_topology
+if __package__:
+    from .data_logger import DataLogger
+else:
+    from data_logger import DataLogger
 
 
 Action = Callable[..., Any]
@@ -22,8 +46,12 @@ class _RecipeStopped(RuntimeError):
 
 @dataclass(frozen=True)
 class RecipeStep:
-    """single command/action of a bigger experiment defined in an experiment recipe dictionary.
-    example: "action": "fill_reactor", "source": "reaction_solution", "ml": 50, "execute": True"""
+    """Represent one zero-indexed action and its keyword arguments in a recipe.
+
+    Use label for a display name; action selects a registered command or wait.
+    Usually constructed by build_recipe. The frozen object still contains mutable
+    kwargs, which are copied before command dispatch.
+    """
     index: int
     action: str
     kwargs: dict[str, Any] = field(default_factory=dict)
@@ -31,9 +59,11 @@ class RecipeStep:
 
     @property
     def name(self) -> str:
+        """Return the explicit display label when present, otherwise the action name."""
         return self.label or self.action
 
     def as_dict(self) -> dict[str, Any]:
+        """Return index, action, label, and a shallow copy of the command arguments."""
         return {
             "index": self.index,
             "action": self.action,
@@ -43,19 +73,24 @@ class RecipeStep:
 
 @dataclass(frozen=True)
 class ExperimentRecipe:
-    """object of a full experiment procedure consisting of individual steps."""
+    """Store a named sequence of RecipeStep objects and descriptive metadata.
+
+    Create with build_recipe, then pass to an ExperimentRunner with the setup
+    topology. The recipe describes operations but does not execute them itself.
+    """
     name: str
     steps: tuple[RecipeStep, ...]
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the recipe name, copied metadata, and serialized step dictionaries."""
         return {
             "name": self.name,
             "metadata": dict(self.metadata),
             "steps": [step.as_dict() for step in self.steps],
         }
 
-# translation of human readable words into machine code
+# mapping human readable designations into python callable objects
 DEFAULT_ACTIONS: dict[str, Action] = {
     "move_liquid": basic_commands.move_liquid,
     "fill_reactor": basic_commands.fill_reactor,
@@ -104,13 +139,19 @@ class ExperimentRunner:
         wait_poll_s: float = 0.2,
         run_control: basic_commands.RunControl | None = None,
     ) -> None:
+        """Prepare an idle runner for recipe on topology without starting commands.
+
+        action_registry extends or overrides DEFAULT_ACTIONS. wait_poll_s is the
+        positive polling interval in seconds; run_control optionally shares
+        cancellation with other workers. Call start() to launch execution.
+        """
         self.recipe = recipe
         self.topology = topology
         self.action_registry = dict(DEFAULT_ACTIONS)
         if action_registry is not None:
             self.action_registry.update(action_registry)
 
-        self.wait_poll_s = float(wait_poll_s)
+        self.wait_poll_s = finite_number(wait_poll_s, label="Recipe polling interval (s)", error_type=RecipeError)
         if self.wait_poll_s <= 0:
             raise RecipeError("wait_poll_s must be greater than 0")
         self.run_control = run_control or basic_commands.RunControl()
@@ -133,13 +174,20 @@ class ExperimentRunner:
 
     @property
     def total_steps(self) -> int:
+        """Return the number of steps in the attached recipe."""
         return len(self.recipe.steps)
 
     @property
     def is_active(self) -> bool:
+        """Return whether the recipe worker thread is alive, including while paused."""
         return self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
+        """Launch the recipe in a daemon thread from the idle state.
+
+        Clear cancellation and reject active or previously terminated runners with
+        RecipeError. Create a new runner to repeat a completed, stopped, or failed run.
+        """
         with self._lock:
             if self.is_active:
                 raise RecipeError("Experiment runner is already active")
@@ -165,6 +213,7 @@ class ExperimentRunner:
             self._thread.start()
 
     def pause(self) -> None:
+        """Request a pause during waits or before the next command; require running status."""
         with self._lock:
             if self.status != "running":
                 raise RecipeError(f"Cannot pause recipe while status is {self.status!r}")
@@ -172,6 +221,7 @@ class ExperimentRunner:
             self._pause_event.clear()
 
     def resume(self) -> None:
+        """Release a paused recipe worker; raise RecipeError unless status is paused."""
         with self._lock:
             if self.status != "paused":
                 raise RecipeError(f"Cannot resume recipe while status is {self.status!r}")
@@ -179,6 +229,11 @@ class ExperimentRunner:
             self._pause_event.set()
 
     def stop(self) -> None:
+        """Request cancellation and release paused waits without joining the worker.
+
+        Commands observe the shared abort event only where supported. This method does
+        not itself stop every connected device; use emergency_stop for that operation.
+        """
         with self._lock:
             if self.status in {"completed", "stopped", "failed", "idle"} and not self.is_active:
                 self.status = "stopped"
@@ -191,6 +246,10 @@ class ExperimentRunner:
             self.run_control.request_abort()
 
     def wait_until_finished(self, timeout_s: float | None = None) -> bool:
+        """Join for timeout_s seconds and return True if no worker remains alive.
+
+        None waits indefinitely; an unstarted runner returns True.
+        """
         thread = self._thread
         if thread is None:
             return True
@@ -198,6 +257,8 @@ class ExperimentRunner:
         return not thread.is_alive()
 
     def snapshot(self) -> dict[str, Any]:
+        """Return progress, current step, errors, remaining wait time, and available GUI actions.
+        """
         current_step = None
         if 0 <= self.current_step_index < self.total_steps:
             current_step = self.recipe.steps[self.current_step_index].as_dict()
@@ -215,6 +276,8 @@ class ExperimentRunner:
         }
 
     def _run_recipe(self) -> None:
+        """Execute steps sequentially, record results, and set completed/stopped/failed status.
+        """
         try:
             while self.current_step_index < self.total_steps:
                 if self._stop_event.is_set():
@@ -258,6 +321,11 @@ class ExperimentRunner:
             self._pause_event.set()
 
     def _execute_step(self, step: RecipeStep) -> Any:
+        """Dispatch a step to wait handling or a registered callable.
+
+        Inject topology and abort_event when accepted and not explicitly supplied.
+        Unknown actions raise RecipeError; command results and exceptions propagate.
+        """
         if step.action == "wait":
             return self._wait_step(step)
 
@@ -274,6 +342,11 @@ class ExperimentRunner:
         return action(**kwargs)
 
     def _wait_step(self, step: RecipeStep) -> dict[str, Any]:
+        """Wait for a recipe duration in seconds, honoring pause and cancellation.
+
+        Return {"waited_s": requested duration}; paused time is excluded from the
+        remaining-interval countdown.
+        """
         duration_s = _wait_duration_seconds(step.kwargs)
         remaining = duration_s
         self._remaining_wait_s = remaining
@@ -299,7 +372,18 @@ def build_recipe(
     *,
     name: str | None = None,
 ) -> ExperimentRecipe:
-    """helper function to create an object from a dictionary containing the full experiment procedure"""
+    """Parse a procedure dictionary or sequence of step dictionaries into ExperimentRecipe.
+
+    A procedure dictionary accepts name, metadata, and steps. Each step requires
+    action; optional label is for display, and other keys become command kwargs.
+    A bare sequence uses the supplied name or experiment. Structural errors raise
+    RecipeError; action availability and argument validity are checked at execution.
+
+    Example:
+        recipe = build_recipe({"name": "settle", "steps": [
+            {"action": "wait", "duration_s": 10}
+        ]})
+    """
     if isinstance(definition, dict):
         recipe_name = str(definition.get("name", name or "experiment"))
         metadata = dict(definition.get("metadata", {}))
@@ -358,6 +442,13 @@ class ExperimentQueueRunner:
         log_folder: str | None = None,
         logger_verbose: bool = False,
     ) -> None:
+        """Prepare a nonempty ordered recipe queue on a shared topology.
+
+        Registry, cancellation, and wait_poll_s follow ExperimentRunner. If
+        logger_hotplate names a node, create a separate log for each recipe using
+        log_interval_s, hardware_refresh_s, log_folder, and logger_verbose. Intervals
+        are seconds. Construction does not start the queue or its loggers.
+        """
         if not recipes:
             raise RecipeError("Experiment queue needs at least one recipe")
 
@@ -365,13 +456,13 @@ class ExperimentQueueRunner:
         self.recipes = tuple(recipes)
         self.topology = topology
         self.action_registry = action_registry
-        self.wait_poll_s = float(wait_poll_s)
+        self.wait_poll_s = finite_number(wait_poll_s, label="Recipe polling interval (s)", error_type=RecipeError)
         if self.wait_poll_s <= 0:
             raise RecipeError("wait_poll_s must be greater than 0")
         self.run_control = run_control or basic_commands.RunControl()
         self.logger_hotplate = logger_hotplate
-        self.log_interval_s = float(log_interval_s)
-        self.hardware_refresh_s = float(hardware_refresh_s)
+        self.log_interval_s = finite_number(log_interval_s, label="Logging interval (s)", error_type=RecipeError)
+        self.hardware_refresh_s = finite_number(hardware_refresh_s, label="Hardware refresh interval (s)", error_type=RecipeError)
         self.log_folder = log_folder
         self.logger_verbose = bool(logger_verbose)
 
@@ -393,13 +484,16 @@ class ExperimentQueueRunner:
 
     @property
     def total_recipes(self) -> int:
+        """Return the number of recipes in this queue."""
         return len(self.recipes)
 
     @property
     def is_active(self) -> bool:
+        """Return whether the queue coordinator thread is alive, including while paused."""
         return self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
+        """Start the idle queue in a daemon thread; reject active or terminated queues."""
         with self._lock:
             if self.is_active:
                 raise RecipeError("Experiment queue is already active")
@@ -422,6 +516,7 @@ class ExperimentQueueRunner:
             self._thread.start()
 
     def pause(self) -> None:
+        """Pause the running queue and its current running recipe; reject other states."""
         with self._lock:
             if self.status != "running":
                 raise RecipeError(f"Cannot pause queue while status is {self.status!r}")
@@ -431,6 +526,7 @@ class ExperimentQueueRunner:
                 self.current_runner.pause()
 
     def resume(self) -> None:
+        """Resume a paused queue and current recipe; reject other states."""
         with self._lock:
             if self.status != "paused":
                 raise RecipeError(f"Cannot resume queue while status is {self.status!r}")
@@ -440,6 +536,8 @@ class ExperimentQueueRunner:
                 self.current_runner.resume()
 
     def stop(self) -> None:
+        """Signal queue cancellation and stop its current runner without joining either worker.
+        """
         with self._lock:
             if self.status in {"completed", "stopped", "failed", "idle"} and not self.is_active:
                 self.status = "stopped"
@@ -454,6 +552,10 @@ class ExperimentQueueRunner:
                 self.current_runner.stop()
 
     def wait_until_finished(self, timeout_s: float | None = None) -> bool:
+        """Join the queue for timeout_s seconds and report whether its worker has finished.
+
+        None waits indefinitely; an unstarted queue returns True.
+        """
         thread = self._thread
         if thread is None:
             return True
@@ -461,6 +563,8 @@ class ExperimentQueueRunner:
         return not thread.is_alive()
 
     def snapshot(self) -> dict[str, Any]:
+        """Return queue progress, current recipe/step, log path, errors, and available actions.
+        """
         current_recipe = None
         if 0 <= self.current_recipe_index < self.total_recipes:
             current_recipe = self.recipes[self.current_recipe_index].as_dict()
@@ -489,6 +593,8 @@ class ExperimentQueueRunner:
         }
 
     def _run_queue(self) -> None:
+        """Run recipes in order, managing per-recipe logs and stopping on failure or cancellation.
+        """
         try:
             for index, recipe in enumerate(self.recipes):
                 if self._stop_event.is_set():
@@ -558,6 +664,7 @@ class ExperimentQueueRunner:
             self._pause_event.set()
 
     def _start_recipe_logger(self, recipe: ExperimentRecipe) -> None:
+        """Create, attach, and start the configured hotplate logger for recipe, if enabled."""
         if self.logger_hotplate is None:
             self.current_log_file = None
             return
@@ -593,6 +700,7 @@ class ExperimentQueueRunner:
         self.current_log_file = str(logger.file_name)
 
     def _stop_recipe_logger(self, recipe: ExperimentRecipe) -> None:
+        """Append a recipe completion comment and stop the configured logger, if enabled."""
         if self.logger_hotplate is None:
             return
 
@@ -610,6 +718,7 @@ class ExperimentQueueRunner:
 
 
 def _safe_name(value: str) -> str:
+    """Replace filename-label punctuation with underscores and provide a nonempty fallback."""
     safe = "".join(character if character.isalnum() or character in {"-", "_"} else "_" for character in value)
     return safe.strip("_") or "experiment"
 
@@ -651,16 +760,19 @@ EXPERIMENT_2 = build_recipe(
 
 
 def _wait_duration_seconds(kwargs: dict[str, Any]) -> float:
+    """Read duration_s or seconds from wait arguments; reject missing or negative durations.
+    """
     duration = kwargs.get("duration_s", kwargs.get("seconds"))
     if duration is None:
         raise RecipeError("Wait step needs 'duration_s' or 'seconds'")
-    duration_s = float(duration)
+    duration_s = finite_number(duration, label="Recipe wait duration (s)", error_type=RecipeError)
     if duration_s < 0:
         raise RecipeError("Wait duration must be 0 or greater")
     return duration_s
 
 
 def _runner_interactive_actions(status: str) -> list[str]:
+    """Return start, pause/resume, and stop actions permitted by the runner status."""
     if status == "idle":
         return ["start"]
     if status == "running":

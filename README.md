@@ -1,11 +1,18 @@
-# code and data for publication
-Welcome to this page\
-here you will find the code fo controlling hardware of your experiments and how data reduction is done
+# Experiment control and SAXS data reduction
+
+This repository provides Python software for automated chemistry experiments and a SAXS data-reduction workflow with publication data. The hardware-control software and the SAXS workflow are described separately below.
 
 ---
 
 ## Table of Contents
-1. [Hardware control / Synthesis automation setup](#hardware-control--synthesis-automation-setup)
+1. [Hardware control / Synthesis automation setup](#hardware-control--synthesis-automation-setup)\
+1.1 [Software architecture](#software-architecture)\
+1.2 [Running the simulated example](#running-the-simulated-example)\
+1.3 [Defining a topology and inspecting a transfer](#defining-a-topology-and-inspecting-a-transfer)\
+1.4 [Command execution units and stored state](#command-execution-units-and-stored-state)\
+1.5 [Recipes, queues and the graphical interface](#recipes-queues-and-the-graphical-interface)\
+1.6 [Measurement logging and digital signals](#measurement-logging-and-digital-signals)\
+1.7 [Connecting physical devices and extending the software](#connecting-physical-devices-and-extending-the-software)
 2. [SAXS In-Situ Flow-Through Data Reduction & Publication Repository](#saxs-in-situ-flow-through-data-reduction--publication-repository)\
 2.1 [Experimental & Beamline Parameters](#experimental--beamline-parameters)\
 2.2 [Experiment Scans & Flow-Through Beamtime](#experiment-scans--flow-through-beamtime)\
@@ -19,39 +26,175 @@ here you will find the code fo controlling hardware of your experiments and how 
 
 
 # Hardware control & Synthesis automation setup
-![setup image](/pictures/Flow-Through-setup_horizontal.png)
-This illustration shows an example implementation of the automation setup with one reactor, two pumps, one valve and the capillary. Real world applications can consist of any number of components as long as they can be controlled with the software given by this collection.
 
-## Python classes
-[`simulated_exp.py`](/experiment_control/simulated_exp.py) is an example implementation of a setup with a pre-defined topology and experiment recipe. It is supposed to be run in simulation mode and provides helpful insights into how a real world implementation in intended to look like. Here, the workflow of first building a setup from hardware, then creating a topology dictionary and finally composing a sequence of actions for the experiment is implied. In theory this file can be copied and adjusted to a hardware implementation rather than building everything from scratch.
+![Example flow-through experiment setup](/pictures/Flow-Through-setup_horizontal.png)
 
-[`basic_commands.py`](/experiment_control/basic_commands.py) contains human readable commands for operating the setup and logic functions that interconnect these instructions with a given topology. The commands require a digital topology of the setup to be used properly.
+The control software coordinates liquid transfers, reactor heating and stirring, circulation, and measurement logging. The illustration shows one possible arrangement of a reactor, pumps, a valve, and a measurement capillary. Each experiment defines its own devices and connections; the command layer then resolves operations against that configuration.
 
-[`exp_topology.py`](/experiment_control/exp_topology.py) is the backbone of topology creation. The class converts a human readable dictionary of components (e.g. reactor, stirrer and pump) and how they are connected in the setup into processable code.
+## Software architecture
 
-[`exp_recipe.py`](/experiment_control/exp_recipe.py) Converts a human readable dictionary of experimental steps into machine code. It requires a previously established topology to work.
+The software separates device communication from the description and execution of an experiment:
 
-[`chemistry_gui.py`](/experiment_control/chemistry_gui.py) Creates a digital interface with [`PySide6`](https://pypi.org/project/PySide6/) for overviews and manual control of hardware and experiments. 
+1. **Device drivers** open serial connections and expose operations such as selecting a valve port, running a pump, or setting a temperature.
+2. **Topology definitions** describe named devices, liquid endpoints, connections, valve ports, and configuration values in a Python dictionary. `build_topology()` converts this dictionary into a `SetupTopology` graph without initializing hardware.
+3. **Command functions** resolve routes, validate supported inputs and inventories, and optionally invoke the registered device drivers. They also maintain the software's record of device state and liquid volumes.
+4. **Recipes** specify ordered command names and keyword arguments. Recipe runners dispatch those commands as Python function calls and provide progress, pause, resume, and stop controls.
+5. **The GUI and logger** present stored state and record hotplate measurements and optional digital-trigger transitions.
 
-[`data_logger.py`](/experiment_control/data_logger.py) Tracks and logs hardware metadata, e.g. temperature, stirring rates and status updates from the beamline and creates .txt and .log files in a new directory named "measurement_data" next to this file. 
+| Module | Responsibility and principal interfaces |
+| :--- | :--- |
+| [`simulated_exp.py`](/experiment_control/simulated_exp.py) | Example setup dictionaries, simulated devices, recipes, and GUI launch configuration. Use it as a structural reference when assembling an experiment. |
+| [`exp_topology.py`](/experiment_control/exp_topology.py) | `Node`, `Connection`, `Route`, and `SetupTopology`; dictionary-based construction, route finding, runtime state, and GUI snapshots. |
+| [`basic_commands.py`](/experiment_control/basic_commands.py) | Liquid transfers, reactor operations, manual device control, circulation, logging integration, and cooperative cancellation. |
+| [`exp_recipe.py`](/experiment_control/exp_recipe.py) | `build_recipe()`, `ExperimentRunner`, and `ExperimentQueueRunner`; maps action names to Python callables and executes steps sequentially. |
+| [`chemistry_gui.py`](/experiment_control/chemistry_gui.py) | PySide6 interface for topology visualization, manual operations, logging, and recipe control. `GuiContext` supplies the topology and named runners. |
+| [`data_logger.py`](/experiment_control/data_logger.py) | `DataLogger`; background hotplate acquisition, cached measurements, measurement files, and optional CTS-transition logs. |
+| [`Longer.py`](/experiment_control/Longer.py) | `PUMP` and `simPUMP`; Longer peristaltic-pump commands and variable-speed circulation workers. `OpenPort()` opens a serial connection. |
+| [`magnetic_stirrer.py`](/experiment_control/magnetic_stirrer.py) | `IkaLabDevice` and `simIkaLabDevice`; IKA heating/stirring commands and measurement properties. |
+| [`synthesis_devices.py`](/experiment_control/synthesis_devices.py) | `ViciActuator`, `AladdinPump`, and their simulated counterparts; valve selection and syringe withdrawal/infusion. |
+| [`validation.py`](/experiment_control/validation.py) | Shared finite-number validation used by commands, drivers, logging, and recipe timing. |
 
-[`Longer.py`](/experiment_control/Longer.py) is a class dedicated to controlling the peristaltic pumps and translates the human readable commands into machine code. 
+Classes and functions contain docstrings describing their arguments, units, return values, and relevant execution behavior.
 
-[`magnetic_stirrer.py`](/experiment_control/magnetic_stirrer.py) is a class dedicated to controlling the hotplates from IKA and translates human readable commands into machine code. 
+## Running the simulated example
 
-[`synthesis_devices.py`](/experiment_control/synthesis_devices.py) contains classes for controlling valves and syringe pumps. 
+The control modules use Python 3.10-or-later syntax. Their external dependencies are `pyserial`, `tqdm`, and `PySide6`; these are separate from the dependencies of the SAXS workflow. From the repository root, install them in your Python environment and launch the example:
 
-Keep in mind, that this repository is written specifically for using the following hardware:\
-Magnetic stirrers/Hotplates from [`IKA`](https://www.ika.com/en/Products-LabEq/Magnetic-Stirrers-pg188/IKA-Plate-(RCT-digital)-25004601/)\
-Peristaltic pumps from [`Longer`](https://www.longerpump.com/list_54/277.html)\
-Syringe pumps from [`Aladdin WPI`](https://www.wpi-europe.com/products/pumps--microinjection/laboratory-syringe-pumps/aladdin-pumps.aspx)\
-Multi-way-valves from [`Vici`](https://www.vici.com/act/micmp.php)
+```bash
+python -m pip install pyserial tqdm PySide6
+python -m experiment_control.simulated_exp
+```
 
-If you are using other hardware, you will need to provide your own python files and commands about how to connect and control them. This needs to be implemented in classes dedicated for controlling the hardware, similar to [`magnetic_stirrer.py`](/experiment_control/magnetic_stirrer.py) or [`synthesis_devices.py`](/experiment_control/synthesis_devices.py). Afterwards, make sure to properly connect the hardware instructions into[`basic_commands.py`](/experiment_control/basic_commands.py) to be able to use experiment recipes and topologies.
+The example opens the GUI using simulated device handles. The current configuration selects `setup_2` and exposes `RECIPE_1_RUNNER`; starting the experiment is a separate GUI action. Review the setup and recipe definitions when adapting this file, since recipe node names must match the selected topology.
 
-###
-#
-###
+Simulation exercises the software interfaces without communicating with physical devices. It does not model chemistry, thermal equilibration, or fluid dynamics. Some simulated operations retain delays: the valve uses fixed settling waits, the syringe can simulate transfer time, and the simulated peristaltic driver's finite-duration `Set_speed()` currently waits five seconds regardless of the requested duration. Simulated hotplate targets are reached immediately.
+
+Importing `simulated_exp.py` constructs its example devices and logger, which creates output files. For an independent experiment, define the topology and handles in a separate script rather than importing that module solely to obtain a topology.
+
+## Defining a topology and inspecting a transfer
+
+A topology dictionary uses four main entries:
+
+- `devices`: named components with a `kind`, an optional driver object under `handle`, and configuration or initial-state values.
+- `endpoints`: sources and receiving containers, optionally specifying `contents`, `volume_ml`, and `max_volume_ml`.
+- `valve_ports`: mappings from each valve's named connections to selectable port numbers. A port specification may also explicitly name its target using `connects_to`.
+- `connections`: links between named nodes, optionally carrying valve-role or pump-direction metadata. These include tubing and associations such as a reactor's attached hotplate.
+
+The following example constructs a graph and inspects a transfer without opening serial ports or changing stored inventories. The calibration values are illustrative and must be replaced by measurements for a physical setup.
+
+```python
+from experiment_control.exp_topology import build_topology
+from experiment_control.basic_commands import move_liquid
+
+setup = build_topology({
+    "devices": {
+        "valve1": {"kind": "valve"},
+        "pump1": {
+            "kind": "peristaltic_pump",
+            "CW_flow": (100, 10.0),   # Reference rpm and flow in mL/min.
+            "CCW_flow": (100, 9.0),
+        },
+        "reactor": {
+            "kind": "reactor", "volume_ml": 0.0, "max_volume_ml": 100.0,
+        },
+    },
+    "endpoints": {
+        "water": {"kind": "source", "volume_ml": 1000.0},
+        "waste": {"kind": "container", "volume_ml": 0.0, "max_volume_ml": 1000.0},
+    },
+    "valve_ports": {"valve1": {"water": 1, "waste": 2}},
+    "connections": [
+        ("valve1", "pump1", {"valve_port_role": "common"}),
+        ("pump1", "reactor", {"pump_direction": "CW"}),
+    ],
+})
+
+plan = move_liquid(
+    "water", "reactor", 5.0,
+    topology=setup,
+    execute=False,
+    update_volumes=False,
+)
+print(plan.as_path())  # water -> valve1 -> pump1 -> reactor
+print(plan.as_dict())  # Route, ordered device actions, and volume changes.
+```
+
+`pump_direction` describes movement from the first node of a connection to the second; reverse traversal reverses the direction. `CW_flow` and `CCW_flow` store direction-specific `(rpm, mL/min)` reference pairs. The command layer uses these pairs to infer a missing speed or flow by linear scaling. Where both inputs and calibration are absent, the current implementation falls back to 999 rpm and 120 mL/min; these defaults are not measured calibration.
+
+Valve connections distinguish selectable **leaf** ports from the **common** port. A route cannot cross directly from one leaf to another. Syringe transfers can revisit the common-side valve connection to withdraw from one port and infuse through another. Liquid-transfer planning supports one distinct pump per route; an arbitrary connected graph is not necessarily an executable transfer path.
+
+## Command execution, units, and stored state
+
+Volumes are in **mL**, flow rates in **mL/min**, temperatures in **degrees Celsius**, and rotation rates in **rpm**. Most duration arguments use seconds; circulation's `duration_hours` and the low-level variable-speed pump `timer` use hours. Syringe direction `WDR` means withdrawal into the syringe, and `INF` means infusion out of it.
+
+| Operation | Execution and state behavior |
+| :--- | :--- |
+| `move_liquid()`, `fill_reactor()`, `empty_reactor()` | Default to `execute=False`, but update stored inventories because `update_volumes=True` by default. Use both `execute=False` and `update_volumes=False` for inspection without inventory changes. |
+| `cleaning()` | Performs drain, rinse, wait, and drain cycles. Waiting also occurs with `execute=False`. With execution enabled, stirring defaults to 500 rpm; pass `stir_rpm=None` to disable it. The GUI's cleaning "off" setting supplies this value explicitly. |
+| Manual valve and pump commands | Generally default to `execute=True`. Their `execute=False` mode still updates modeled device state; manual pump commands do not reconcile source and destination inventories. |
+| Heating and stirring commands | Act immediately on a named device or supplied handle. Optional target waits block the calling thread. Reactor helpers locate the attached hotplate through the topology. |
+| Circulation commands | Start or control a dedicated peristaltic pump's background speed cycle. They do not use the liquid-transfer planner or change endpoint inventories. |
+
+Pass the experiment's own `topology` to commands. Omitting it creates an example topology without hardware handles; it does not select the setup currently displayed in another GUI or script.
+
+Node `metadata` holds configuration and inventory information, while `state` holds runtime values. Command helpers commonly synchronize both. Stored volumes reflect requested transfers and driver-reported or modeled syringe contents; they are not independent volume measurements. An interrupted timed peristaltic transfer can update inventories using an elapsed-time estimate marked `volume_status="estimated"`.
+
+A `CommandError` reports command validation failures, `TopologyError` reports graph/route errors, and `CommandAborted` signals cooperative cancellation. Raising an exception prevents subsequent statements in that call from executing; it does not, by itself, stop a device already running.
+
+## Recipes, queues, and the graphical interface
+
+Each recipe step contains an `action`, optional display `label`, and the keyword arguments accepted by that action. `build_recipe()` validates the structure; the runner resolves action names and invokes their Python functions. Execution flags retain each command's defaults, so there is no global recipe dry-run mode.
+
+Continuing with the topology above, this example updates modeled inventory without operating devices:
+
+```python
+from experiment_control.exp_recipe import build_recipe, ExperimentRunner
+
+recipe = build_recipe({
+    "name": "modeled_transfer",
+    "steps": [
+        {"action": "fill_reactor", "source": "water", "ml": 5.0,
+         "execute": False, "update_volumes": True},
+        {"action": "wait", "duration_s": 0.1},
+    ],
+})
+runner = ExperimentRunner(recipe, topology=setup)
+runner.start()
+runner.wait_until_finished()
+print(runner.snapshot())
+```
+
+For physical liquid transfers, attach device handles and explicitly set `execute=True` in the relevant recipe steps. `ExperimentQueueRunner` executes several recipes sequentially on the same topology and can create a separate hotplate log for each recipe. Create a new runner to repeat a completed, stopped, or failed run.
+
+Pauses take effect during recipe waits and between command steps. A blocking hardware operation requires its own interruption support. `runner.stop()` requests cooperative cancellation; it does not send stop commands to every device. `emergency_stop()` attempts to stop registered pumps, heating/stirring, runners, and optionally loggers, and returns a software report of the operations completed. That report is not independent confirmation of physical device state.
+
+The GUI displays topology, device state, liquid operations, logging, and recipe controls. Command work is dispatched to background threads, with completion callbacks processed on the GUI thread. The periodic refresh mainly displays stored state; serial-cable signals are polled separately. Endpoint **Refill** and **Empty** maintenance controls record manually changed inventories without actuating pumps. The three-button stop sequence invokes the software emergency-stop helper.
+
+## Measurement logging and digital signals
+
+`DataLogger` records external probe temperature, internal hotplate temperature, target temperature, measured and target stirring rates, viscosity trend, and heating/stirring flags. Its logging interval (`timer`, or `log_interval_s` in command helpers) and hardware-read interval (`hardware_refresh_s`) are independent and expressed in seconds.
+
+Logger construction creates its directory and file header; `start()` begins background acquisition. The default output directory is `experiment_control/measurement_data/`, and `save_folder` selects another location. Measurements are written to comma-separated `.txt` files with timestamps; optional CTS transitions are written to a separate `.log` file. `add_comment()` appends timestamped annotations. `pause()`, `resume()`, and `stop()` control acquisition; a normal stop of an active logger attempts a final refreshed measurement.
+
+A logging interval shorter than the hardware-read interval produces repeated cached values. Exceptions, nonfinite measurements, and the device's read-error sentinel (default `-999`) reject the entire new sample and preserve the last valid cache. Until a first successful read, the cache contains its initialized values. File rows do not currently include a per-row freshness flag, so a new row should not automatically be interpreted as a new successful hardware acquisition. Enable `verbose=True` for diagnostic read-failure messages.
+
+A serial cable can provide a CTS input for transition logging and an RTS output controlled through `set_serial_rts()`. This is digital-signal integration, not a general beamline metadata acquisition interface. The demonstration's `DummyCable` stores Boolean values without simulating electrical coupling or external acquisition timing.
+
+## Connecting physical devices and extending the software
+
+The included drivers target IKA hotplates/stirrers, Longer peristaltic pumps, WPI Aladdin syringe pumps, and VICI multi-position valves. The VICI driver configures ten selectable positions. Compatibility with another model depends on its serial settings and command protocol.
+
+To assemble a physical experiment:
+
+1. Instantiate the appropriate drivers with the actual serial ports and device parameters. `OpenPort()` returns `(connection, True)` for the Longer driver or raises an error; pass that connection to `PUMP`. Other physical driver constructors open their ports directly.
+2. Attach each object under the corresponding topology node's `handle` key. Specify actual tubing connections, valve ports, initial volumes, capacities, and measured pump calibration.
+3. Inspect routes and plans with hardware execution and inventory updates disabled, as in the topology example above.
+4. Supply the same topology to command functions, recipe runners, loggers, and `GuiContext`. Enable physical execution explicitly for liquid-transfer steps.
+5. Stop the active operations and close/disconnect the device handles at the end of the experiment. Closing a serial connection alone does not universally send a device stop command.
+
+For another hardware family, implement an adapter exposing the methods and measurement attributes required by the relevant command helpers. Extend the command layer and recipe action registry when the adapter introduces new operations. This preserves the separation between device communication, topology, and experimental procedures.
+
+---
 
 # SAXS In-Situ Flow-Through Data Reduction & Publication Repository
 

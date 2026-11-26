@@ -1,3 +1,13 @@
+"""Qt interface for topology inspection and experiment/device control.
+
+Create a QApplication, assemble a GuiContext with a topology and optional recipe
+runners, then construct and show ChemistryMainWindow. Device commands run in
+background threads, while queued completion callbacks update the interface.
+The one-second refresh primarily displays stored state; serial cable signals
+are polled separately. Module-level formatting helpers do not operate hardware.
+"""
+
+
 from __future__ import annotations
 
 import json
@@ -33,55 +43,102 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from experiment_control.basic_commands import (
-    RunControl,
-    add_log_comment,
-    cleaning,
-    emergency_stop,
-    empty_reactor,
-    fill_reactor,
-    move_liquid,
-    pause_data_logging,
-    read_serial_cable_values,
-    read_hotplate_values,
-    resume_data_logging,
-    run_peristaltic_pump,
-    run_syringe_pump,
-    set_valve_position,
-    set_serial_rts,
-    start_data_logging,
-    heat_reactor,
-    start_heating,
-    stir_reactor,
-    start_stirring,
-    stop_reactor_heating,
-    stop_heating,
-    stop_peristaltic_pump,
-    stop_data_logging,
-    stop_reactor_stirring,
-    stop_stirring,
-    stop_syringe_pump,
-)
-import experiment_control.exp_topology as exp_topology
+if __package__:
+    from .basic_commands import (
+        RunControl,
+        add_log_comment,
+        cleaning,
+        emergency_stop,
+        empty_reactor,
+        fill_reactor,
+        move_liquid,
+        pause_data_logging,
+        read_serial_cable_values,
+        read_hotplate_values,
+        resume_data_logging,
+        run_peristaltic_pump,
+        run_syringe_pump,
+        set_valve_position,
+        set_serial_rts,
+        start_data_logging,
+        heat_reactor,
+        start_heating,
+        stir_reactor,
+        start_stirring,
+        stop_reactor_heating,
+        stop_heating,
+        stop_peristaltic_pump,
+        stop_data_logging,
+        stop_reactor_stirring,
+        stop_stirring,
+        stop_syringe_pump,
+    )
+else:
+    from basic_commands import (
+        RunControl,
+        add_log_comment,
+        cleaning,
+        emergency_stop,
+        empty_reactor,
+        fill_reactor,
+        move_liquid,
+        pause_data_logging,
+        read_serial_cable_values,
+        read_hotplate_values,
+        resume_data_logging,
+        run_peristaltic_pump,
+        run_syringe_pump,
+        set_valve_position,
+        set_serial_rts,
+        start_data_logging,
+        heat_reactor,
+        start_heating,
+        stir_reactor,
+        start_stirring,
+        stop_reactor_heating,
+        stop_heating,
+        stop_peristaltic_pump,
+        stop_data_logging,
+        stop_reactor_stirring,
+        stop_stirring,
+        stop_syringe_pump,
+    )
+if __package__:
+    from . import exp_topology as exp_topology
+else:
+    import exp_topology as exp_topology
 
 
 @dataclass
 class GuiContext:
+    """Bundle the topology, named recipe runners, display mode, and shared cancellation control.
+
+    Pass this object to ChemistryMainWindow. expert_mode exposes the raw snapshot
+    tab; snapshot() collects the stored setup and runner state.
+    """
     topology: Any
     experiment_runners: dict[str, Any] = field(default_factory=dict)
     expert_mode: bool = False
     run_control: RunControl = field(default_factory=RunControl)
 
     def snapshot(self) -> dict[str, Any]:
+        """Return the topology GUI snapshot including the context's named experiment runners.
+        """
         return self.topology.gui_snapshot(experiment_runners=self.experiment_runners)
 
 
 class NoWheelComboBox(QComboBox):
+    """Provide a Qt selection input that ignores wheel changes unless focused.
+
+    Use in scrollable panels to reduce unintended value changes during scrolling.
+    """
     def __init__(self, *args, **kwargs) -> None:
+        """Forward construction arguments to Qt and configure explicit input focus."""
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.StrongFocus)
 
     def event(self, event) -> bool:  # type: ignore[override]
+        """Consume unfocused wheel events; delegate all other events to the Qt base widget."""
         if event.type() == QEvent.Wheel and not self.hasFocus():
             event.ignore()
             return True
@@ -89,13 +146,19 @@ class NoWheelComboBox(QComboBox):
 
 
 class NoWheelSpinBox(QSpinBox):
+    """Provide a Qt integer input that ignores wheel changes unless focused.
+
+    Use in scrollable panels to reduce unintended value changes during scrolling.
+    """
     def __init__(self, *args, **kwargs) -> None:
+        """Forward construction arguments to Qt and configure explicit input focus."""
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.StrongFocus)
         if self.lineEdit() is not None:
             self.lineEdit().setFocusPolicy(Qt.ClickFocus)
 
     def event(self, event) -> bool:  # type: ignore[override]
+        """Consume unfocused wheel events; delegate all other events to the Qt base widget."""
         if event.type() == QEvent.Wheel and not self.hasFocus():
             event.ignore()
             return True
@@ -103,13 +166,19 @@ class NoWheelSpinBox(QSpinBox):
 
 
 class NoWheelDoubleSpinBox(QDoubleSpinBox):
+    """Provide a Qt floating-point input that ignores wheel changes unless focused.
+
+    Use in scrollable panels to reduce unintended value changes during scrolling.
+    """
     def __init__(self, *args, **kwargs) -> None:
+        """Forward construction arguments to Qt and configure explicit input focus."""
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.StrongFocus)
         if self.lineEdit() is not None:
             self.lineEdit().setFocusPolicy(Qt.ClickFocus)
 
     def event(self, event) -> bool:  # type: ignore[override]
+        """Consume unfocused wheel events; delegate all other events to the Qt base widget."""
         if event.type() == QEvent.Wheel and not self.hasFocus():
             event.ignore()
             return True
@@ -117,20 +186,28 @@ class NoWheelDoubleSpinBox(QDoubleSpinBox):
 
 
 class TopologyGraphWidget(QWidget):
-    """Small dependency-free renderer for the physical setup graph."""
+    """Render the physical graph and animated liquid-transfer paths using Qt painting.
+
+    Pass a topology graph_snapshot() dictionary to update_graph together with an
+    animation tick. Node positions are derived from graph distance to reactors.
+    """
 
     def __init__(self) -> None:
+        """Create an empty graph display with a minimum height suitable for topology diagrams.
+        """
         super().__init__()
         self.graph: dict[str, Any] = {}
         self.animation_tick = 0
         self.setMinimumHeight(520)
 
     def update_graph(self, graph: dict[str, Any], animation_tick: int) -> None:
+        """Store graph data and the animation tick, then request a Qt repaint."""
         self.graph = graph
         self.animation_tick = animation_tick
         self.update()
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
+        """Draw nodes, connections, and active-transfer markers when Qt requests a repaint."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(self.rect(), QColor("#fbfbfc"))
@@ -207,6 +284,8 @@ class TopologyGraphWidget(QWidget):
         nodes: list[dict[str, Any]],
         connections: list[dict[str, Any]],
     ) -> dict[str, QPointF]:
+        """Return node-name-to-QPointF positions by spacing hierarchy rows across the widget.
+        """
         rows = self._hierarchy_rows(nodes, connections)
         if not rows:
             return {}
@@ -230,6 +309,11 @@ class TopologyGraphWidget(QWidget):
         nodes: list[dict[str, Any]],
         connections: list[dict[str, Any]],
     ) -> list[list[str]]:
+        """Group node names by shortest graph distance from reactor roots.
+
+        Use the first node if no reactor exists; place unreachable nodes in a final row.
+        Return rows of names without requiring an instantiated Qt widget.
+        """
         node_names = [str(node["name"]) for node in nodes]
         node_kinds = {
             str(node["name"]): str(node.get("kind", ""))
@@ -274,6 +358,8 @@ class TopologyGraphWidget(QWidget):
 
     @staticmethod
     def _node_color(kind: str, is_device: bool) -> QColor:
+        """Choose the diagram fill color for a node kind and device/endpoint classification.
+        """
         if kind in {"source", "sink", "container", "endpoint"}:
             return QColor("#d9edf7")
         if kind == "reactor":
@@ -286,7 +372,15 @@ class TopologyGraphWidget(QWidget):
 
 
 class ChemistryMainWindow(QMainWindow):
+    """Present live setup state and controls for devices, liquid operations, logs, and recipes.
+
+    Construct on the Qt GUI thread with a GuiContext after creating QApplication,
+    then call show(). A timer refreshes panels and dispatches worker callbacks;
+    command helpers act on the device handles registered in the supplied topology.
+    """
     def __init__(self, context: GuiContext) -> None:
+        """Build controls from context, collect the initial snapshot, and start one-second refreshes.
+        """
         super().__init__()
         self.context = context
         self.setWindowTitle("Chemistry Setup Controller")
@@ -315,6 +409,8 @@ class ChemistryMainWindow(QMainWindow):
         self.refresh_timer.start()
 
     def _build_ui(self) -> None:
+        """Construct the toolbar, staged stop controls, and tabs, adding raw snapshots in expert mode.
+        """
         refresh_action = QAction("Refresh", self)
         refresh_action.triggered.connect(self.refresh_snapshot)
         self.toolbar = self.addToolBar("Main")
@@ -358,9 +454,11 @@ class ChemistryMainWindow(QMainWindow):
         self.setCentralWidget(central)
 
     def _add_scrollable_tab(self, content: QWidget, title: str) -> None:
+        """Wrap content in a scroll area and add it to the tab widget under title."""
         self.tabs.addTab(self._scrollable_tab(content), title)
 
     def _scrollable_tab(self, content: QWidget) -> QScrollArea:
+        """Return a resizable scroll area containing content with a minimum layout width."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
@@ -369,6 +467,8 @@ class ChemistryMainWindow(QMainWindow):
         return scroll
 
     def _collect_action_buttons(self) -> None:
+        """Collect and deduplicate command buttons, then apply the current background-task lock.
+        """
         buttons: list[QPushButton] = []
         for name in (
             "move_button",
@@ -423,11 +523,14 @@ class ChemistryMainWindow(QMainWindow):
         self._apply_action_button_lock()
 
     def _set_action_button_state(self, button: QPushButton, enabled: bool) -> None:
+        """Store a button's intended enabled state and combine it with the background-task lock.
+        """
         allow_when_busy = bool(button.property("_allow_when_busy"))
         button.setProperty("_base_enabled", bool(enabled))
         button.setEnabled(bool(enabled) and (self._busy_actions == 0 or allow_when_busy))
 
     def _apply_action_button_lock(self) -> None:
+        """Disable busy-sensitive command buttons while preserving their base availability."""
         busy = self._busy_actions > 0
         for button in self._action_buttons:
             base_enabled = button.property("_base_enabled")
@@ -438,6 +541,8 @@ class ChemistryMainWindow(QMainWindow):
             button.setEnabled(bool(base_enabled) and (not busy or allow_when_busy))
 
     def _apply_initial_geometry(self) -> None:
+        """Size and center the window within the available screen, using a fallback size if needed.
+        """
         screen = self.screen() or QApplication.primaryScreen()
         if screen is None:
             self.resize(1320, 860)
@@ -454,6 +559,8 @@ class ChemistryMainWindow(QMainWindow):
         self.setGeometry(x, y, width, height)
 
     def _build_overview_tab(self) -> QWidget:
+        """Create and return the overview tab containing device, inventory, logger, and recipe cards.
+        """
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -493,6 +600,7 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_topology_tab(self) -> QWidget:
+        """Create and return the tab containing the live topology graph widget."""
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -501,6 +609,7 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_devices_tab(self) -> QWidget:
+        """Create and return the device-control tab and its panel layout."""
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -520,6 +629,8 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_operations_tab(self) -> QWidget:
+        """Create liquid-transfer, reactor filling/draining, and cleaning controls with their callbacks.
+        """
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -674,6 +785,8 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_logging_tab(self) -> QWidget:
+        """Create logger selection, status, comment, and lifecycle controls; return the tab widget.
+        """
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -747,6 +860,8 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_experiments_tab(self) -> QWidget:
+        """Create recipe-runner selection, progress, error, and lifecycle controls; return the tab widget.
+        """
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -815,6 +930,7 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def _build_snapshot_tab(self) -> QWidget:
+        """Create an expert-mode read-only text display for the formatted JSON snapshot."""
         tab = QWidget()
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -826,12 +942,17 @@ class ChemistryMainWindow(QMainWindow):
         return tab
 
     def refresh_snapshot(self) -> None:
+        """Read cable signals, collect a snapshot, and rebuild static and live displays."""
         self._refresh_serial_cable_states()
         self.snapshot_data = self.context.snapshot()
         self._rebuild_static_views()
         self._update_live_panels()
 
     def refresh_live_state(self) -> None:
+        """Process worker callbacks, advance animation, read cable signals, and refresh live panels.
+
+        Invoked by the Qt timer; other hardware state comes from the stored topology.
+        """
         self._drain_ui_queue()
         self._animation_tick += 1
         self._refresh_serial_cable_states()
@@ -839,6 +960,8 @@ class ChemistryMainWindow(QMainWindow):
         self._update_live_panels()
 
     def _refresh_serial_cable_states(self) -> None:
+        """Read each serial-cable node's digital signals, ignoring individual read failures.
+        """
         for name, node in self.context.topology.nodes.items():
             if getattr(node, "kind", None) != "serial_cable":
                 continue
@@ -848,6 +971,8 @@ class ChemistryMainWindow(QMainWindow):
                 continue
 
     def _rebuild_static_views(self) -> None:
+        """Repopulate overview cards, operation choices, data trees, and optional JSON text.
+        """
         self._update_overview()
         self._sync_operation_options()
         self._populate_tree(self.endpoints_tree, self.snapshot_data.get("endpoints", {}))
@@ -857,6 +982,8 @@ class ChemistryMainWindow(QMainWindow):
             self.snapshot_text.setPlainText(json.dumps(_display_payload(self.snapshot_data), indent=2))
 
     def _update_live_panels(self) -> None:
+        """Refresh the graph, selections, status cards, device controls, and endpoint inventories.
+        """
         self.topology_graph.update_graph(
             self.snapshot_data.get("topology", {}),
             self._animation_tick,
@@ -869,6 +996,8 @@ class ChemistryMainWindow(QMainWindow):
         self._update_endpoint_maintenance_panels()
 
     def _update_overview(self) -> None:
+        """Replace overview cards with device, endpoint, logger, and experiment snapshot summaries.
+        """
         devices = self.snapshot_data.get("devices", {})
         endpoints = self.snapshot_data.get("endpoints", {})
         loggers = self.snapshot_data.get("loggers", {})
@@ -916,6 +1045,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _update_experiment_panel(self) -> None:
+        """Display the selected runner's progress/error state and enable its available actions.
+        """
         experiments = self.snapshot_data.get("experiments", {})
         if not experiments:
             self._set_combo_items(self.experiment_runner_input, [])
@@ -956,6 +1087,8 @@ class ChemistryMainWindow(QMainWindow):
         self._set_experiment_buttons(actions)
 
     def _update_logging_panel(self) -> None:
+        """Display the selected hotplate's logging state, output path, last entry, and valid actions.
+        """
         target_name = self._selected_logging_target_name()
         if target_name is None:
             self.logging_state_value.setText("No logging-capable device found")
@@ -988,6 +1121,7 @@ class ChemistryMainWindow(QMainWindow):
         self._set_logging_buttons(actions)
 
     def _set_experiment_buttons(self, actions: list[str]) -> None:
+        """Enable runner buttons listed in actions, subject to the background-task lock."""
         enabled = set(actions)
         self._set_action_button_state(self.experiment_start_button, "start" in enabled)
         self._set_action_button_state(self.experiment_pause_button, "pause" in enabled)
@@ -995,6 +1129,8 @@ class ChemistryMainWindow(QMainWindow):
         self._set_action_button_state(self.experiment_stop_button, "stop" in enabled)
 
     def _set_logging_buttons(self, actions: list[str]) -> None:
+        """Enable logger lifecycle buttons listed in actions and maintain comment-button availability.
+        """
         enabled = set(actions)
         self._set_action_button_state(self.logging_start_button, "start" in enabled)
         self._set_action_button_state(self.logging_pause_button, "pause" in enabled)
@@ -1003,12 +1139,15 @@ class ChemistryMainWindow(QMainWindow):
         self._set_action_button_state(self.logging_comment_button, True)
 
     def _primary_runner(self) -> tuple[str | None, Any | None]:
+        """Return the selected (runner name, runner object), or (None, None) if unavailable.
+        """
         runner_name = self._selected_runner_name()
         if runner_name is None:
             return None, None
         return runner_name, self.context.experiment_runners[runner_name]
 
     def _logging_target_names(self) -> list[str]:
+        """List device names whose snapshots advertise logging actions."""
         devices = self.snapshot_data.get("devices", {})
         target_names: list[str] = []
         for name, snapshot in devices.items():
@@ -1018,20 +1157,24 @@ class ChemistryMainWindow(QMainWindow):
         return target_names
 
     def _selected_logging_target_name(self) -> str | None:
+        """Return the current logging selector text, or None when no target is selected."""
         target_name = self.logging_target_input.currentText()
         return target_name or None
 
     def _selected_runner_name(self) -> str | None:
+        """Return the selected runner name only if it exists in the context registry."""
         runner_name = self.experiment_runner_input.currentText()
         if runner_name not in self.context.experiment_runners:
             return None
         return runner_name
 
     def _sync_control_selectors(self) -> None:
+        """Refresh logger and runner choices while retaining valid current selections."""
         self._set_combo_items(self.logging_target_input, self._logging_target_names())
         self._set_combo_items(self.experiment_runner_input, list(self.context.experiment_runners))
 
     def _sync_operation_options(self) -> None:
+        """Populate transfer source/destination selectors from snapshot operation metadata."""
         operations = self.snapshot_data.get("operations", {})
         move_spec = operations.get("move_liquid", {})
         transfer_nodes = list(move_spec.get("sources", []))
@@ -1042,6 +1185,8 @@ class ChemistryMainWindow(QMainWindow):
         self._set_combo_items(self.empty_destination_input, transfer_nodes)
 
     def _build_device_panels(self) -> None:
+        """Recreate panels for devices advertising manual actions and refresh the button registry.
+        """
         devices = self.snapshot_data.get("devices", {})
         while self.devices_layout.count():
             item = self.devices_layout.takeAt(0)
@@ -1061,6 +1206,12 @@ class ChemistryMainWindow(QMainWindow):
         self._collect_action_buttons()
 
     def _create_device_panel(self, device_name: str, device_snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Build a device-kind-specific control group and return its widget/state dictionary.
+
+        device_name identifies the topology node; device_snapshot determines controls
+        for valves, pumps, reactors, hotplates, and serial cables. Button callbacks
+        dispatch commands through the window's background-task helper.
+        """
         group = QGroupBox(f"{device_name} ({device_snapshot.get('kind', '-')})")
         layout = QVBoxLayout(group)
 
@@ -1326,6 +1477,10 @@ class ChemistryMainWindow(QMainWindow):
         return panel
 
     def _update_device_panels(self) -> None:
+        """Synchronize device labels, control states, and motion indicators from the latest snapshot.
+
+        Rebuild panels when the device set changes and preserve pending valve input edits.
+        """
         devices = self.snapshot_data.get("devices", {})
         manual_device_names = {
             name for name, snapshot in devices.items() if snapshot.get("manual_actions")
@@ -1434,6 +1589,8 @@ class ChemistryMainWindow(QMainWindow):
                 )
 
     def _update_endpoint_maintenance_panels(self) -> None:
+        """Refresh inventory labels and target values while preserving focused or edited inputs.
+        """
         endpoints = self.snapshot_data.get("endpoints", {})
         if set(endpoints) != set(self.endpoint_maintenance_panels):
             self._build_endpoint_maintenance_panels(endpoints)
@@ -1464,6 +1621,7 @@ class ChemistryMainWindow(QMainWindow):
             panel["empty_button"].setEnabled(volume is not None and float(volume) > 0)
 
     def _build_endpoint_maintenance_panels(self, endpoints: dict[str, Any]) -> None:
+        """Recreate manual inventory-maintenance rows for the supplied endpoint snapshots."""
         self._clear_layout(self.endpoint_maintenance_layout)
         self.endpoint_maintenance_panels.clear()
         if not endpoints:
@@ -1481,6 +1639,10 @@ class ChemistryMainWindow(QMainWindow):
         endpoint_name: str,
         endpoint_snapshot: dict[str, Any],
     ) -> dict[str, Any]:
+        """Return widgets for inspecting and manually replacing an endpoint's stored mL inventory.
+
+        Refill and Empty callbacks edit the model; they do not actuate liquid transfers.
+        """
         values = _merged_snapshot_values(endpoint_snapshot)
         max_volume = values.get("max_volume_ml")
         volume = values.get("volume_ml", 0.0)
@@ -1529,11 +1691,16 @@ class ChemistryMainWindow(QMainWindow):
         }
 
     def _mark_endpoint_target_dirty(self, endpoint_name: str) -> None:
+        """Mark a focused endpoint target as edited so periodic refreshes preserve it."""
         panel = self.endpoint_maintenance_panels.get(endpoint_name)
         if panel is not None and panel["target_input"].hasFocus():
             panel["dirty"] = True
 
     def _refill_endpoint(self, endpoint_name: str) -> None:
+        """Replace the endpoint's recorded volume with the entered mL target and mark it manual.
+
+        This records an external refill; no pump is operated.
+        """
         panel = self.endpoint_maintenance_panels.get(endpoint_name)
         if panel is None:
             return
@@ -1547,6 +1714,10 @@ class ChemistryMainWindow(QMainWindow):
         self.refresh_snapshot()
 
     def _empty_endpoint(self, endpoint_name: str) -> None:
+        """Record zero endpoint volume with manual status and refresh the interface.
+
+        This records an external emptying operation; no pump is operated.
+        """
         panel = self.endpoint_maintenance_panels.get(endpoint_name)
         if panel is None:
             return
@@ -1559,6 +1730,7 @@ class ChemistryMainWindow(QMainWindow):
         self.refresh_snapshot()
 
     def _mark_valve_input_dirty(self, device_name: str) -> None:
+        """Mark a focused valve-port input as edited to prevent snapshot overwrites."""
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1567,6 +1739,8 @@ class ChemistryMainWindow(QMainWindow):
             panel["dirty"] = True
 
     def _should_sync_device_input(self, device_name: str) -> bool:
+        """Allow valve-input synchronization only when no pending edit or focused input exists.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return True
@@ -1574,6 +1748,8 @@ class ChemistryMainWindow(QMainWindow):
         return not bool(panel.get("dirty", False)) and (port_input is None or not port_input.hasFocus())
 
     def _attached_hotplate_state_for_reactor(self, reactor_name: str) -> dict[str, Any]:
+        """Return a copy of the first neighboring hotplate's stored state, or an empty dictionary.
+        """
         for neighbor, _connection in self.context.topology._neighbors.get(reactor_name, []):
             node = self.context.topology.nodes.get(neighbor)
             if node is not None and node.kind in {"stirrer", "magnetic_stirrer", "hotplate"}:
@@ -1581,6 +1757,8 @@ class ChemistryMainWindow(QMainWindow):
         return {}
 
     def _stir_reactor_from_panel(self, reactor_name: str) -> None:
+        """Read the reactor panel's rpm and start its attached stirrer in a background task.
+        """
         panel = self.device_panels.get(reactor_name)
         if panel is None:
             return
@@ -1600,6 +1778,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_reactor_stirring_from_panel(self, reactor_name: str) -> None:
+        """Stop the reactor's attached stirrer in a background task without clearing cancellation.
+        """
         panel = self.device_panels.get(reactor_name)
         if panel is None:
             return
@@ -1618,6 +1798,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _heat_reactor_from_panel(self, reactor_name: str) -> None:
+        """Read the reactor panel's Celsius target and start its attached heater in a background task.
+        """
         panel = self.device_panels.get(reactor_name)
         if panel is None:
             return
@@ -1637,6 +1819,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_reactor_heating_from_panel(self, reactor_name: str) -> None:
+        """Stop the reactor's attached heater in a background task without clearing cancellation.
+        """
         panel = self.device_panels.get(reactor_name)
         if panel is None:
             return
@@ -1655,6 +1839,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _set_valve_port(self, device_name: str) -> None:
+        """Dispatch the panel's numbered valve selection and clear its pending edit after success.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1673,6 +1859,10 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_peristaltic_from_panel(self, device_name: str) -> None:
+        """Preview resolved pump settings, then start continuous pumping at the panel's rpm/direction.
+
+        The preview updates stored pump state; hardware execution is dispatched to a worker.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1712,6 +1902,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_peristaltic_from_panel(self, device_name: str) -> None:
+        """Request shared cancellation and dispatch a direct stop for the selected peristaltic pump.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1732,6 +1924,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_syringe_from_panel(self, device_name: str) -> None:
+        """Dispatch the panel's syringe volume, mL/min rate, and WDR/INF direction to a worker.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1758,6 +1952,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_syringe_from_panel(self, device_name: str) -> None:
+        """Request shared cancellation and dispatch a direct stop for the selected syringe pump.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1778,6 +1974,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _start_stirring_from_panel(self, device_name: str) -> None:
+        """Start a hotplate's stirrer at the panel rpm in a background task and display errors locally.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1797,6 +1995,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_stirring_from_panel(self, device_name: str) -> None:
+        """Stop the selected hotplate's stirrer in a worker while preserving any cancellation request.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1815,6 +2015,7 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _start_heating_from_panel(self, device_name: str) -> None:
+        """Start a hotplate at the panel's Celsius target in a background task."""
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1834,6 +2035,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _stop_heating_from_panel(self, device_name: str) -> None:
+        """Stop the selected hotplate's heater in a worker while preserving any cancellation request.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1852,6 +2055,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _read_hotplate_from_panel(self, device_name: str) -> None:
+        """Refresh selected hotplate measurements in a worker and display read errors in its panel.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1869,6 +2074,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _toggle_serial_rts_from_panel(self, device_name: str) -> None:
+        """Invert the cable's stored RTS value and dispatch the corresponding output command.
+        """
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1889,6 +2096,7 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _read_serial_cable_from_panel(self, device_name: str) -> None:
+        """Read the selected cable's RTS/CTS values in a worker and refresh its status."""
         panel = self.device_panels.get(device_name)
         if panel is None:
             return
@@ -1906,6 +2114,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _trigger_experiment_action(self, action: str) -> None:
+        """Invoke a named lifecycle method on the selected runner and display errors before refresh.
+        """
         _runner_name, runner = self._primary_runner()
         if runner is None:
             return
@@ -1922,11 +2132,15 @@ class ChemistryMainWindow(QMainWindow):
             self.refresh_snapshot()
 
     def _trigger_logging_action(self, action: str) -> None:
+        """Dispatch start/pause/resume/stop for the selected logger using a background task.
+        """
         target_name = self._selected_logging_target_name()
         if target_name is None:
             return
 
         def action_fn() -> None:
+            """Execute the captured logging lifecycle action for the selected topology node.
+            """
             if action == "start":
                 start_data_logging(hotplate=target_name, topology=self.context.topology)
             elif action == "pause":
@@ -1943,6 +2157,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _add_logging_comment(self) -> None:
+        """Append nonempty input text to the selected log in a worker, clearing it after success.
+        """
         target_name = self._selected_logging_target_name()
         if target_name is None:
             return
@@ -1958,6 +2174,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_move_liquid_operation(self) -> None:
+        """Validate a transfer preview without inventory changes, then execute it in a cancellable worker.
+        """
         peristaltic_kwargs = _operation_peristaltic_kwargs(
             self.move_peristaltic_rpm_input,
             self.move_peristaltic_flow_input,
@@ -1992,6 +2210,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_fill_reactor_operation(self) -> None:
+        """Preview the requested reactor fill, then execute it in a worker with shared cancellation.
+        """
         peristaltic_kwargs = _operation_peristaltic_kwargs(
             self.fill_peristaltic_rpm_input,
             self.fill_peristaltic_flow_input,
@@ -2024,6 +2244,8 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_empty_reactor_operation(self) -> None:
+        """Preview and execute reactor withdrawal; a zero UI volume selects the full known inventory.
+        """
         requested_volume = self.empty_volume_input.value()
         kwargs: dict[str, Any] = {
             "destination": self.empty_destination_input.currentText(),
@@ -2057,6 +2279,11 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _run_cleaning_operation(self) -> None:
+        """Dispatch cleaning using panel cycle count, mL rinse volume, wait seconds, and pump settings.
+
+        A positive stir input selects the requested rpm; zero explicitly disables
+        stirring. Report completion or failure in the reactor status label.
+        """
         cycles = self.clean_cycles_input.value()
         fill_volume = self.clean_volume_input.value()
         wait_s = self.clean_wait_input.value()
@@ -2071,9 +2298,7 @@ class ChemistryMainWindow(QMainWindow):
             + stir_suffix
             + _format_peristaltic_settings_suffix(peristaltic_kwargs)
         )
-        cleaning_kwargs: dict[str, Any] = {}
-        if stir_rpm > 0:
-            cleaning_kwargs["stir_rpm"] = stir_rpm
+        cleaning_kwargs: dict[str, Any] = {"stir_rpm": stir_rpm if stir_rpm > 0 else None}
         self._start_background_task(
             lambda: cleaning(
                 topology=self.context.topology,
@@ -2092,6 +2317,7 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _make_tree(self) -> QTreeWidget:
+        """Return a two-column tree widget for hierarchical snapshot fields and values."""
         tree = QTreeWidget()
         tree.setColumnCount(2)
         tree.setHeaderLabels(["Field", "Value"])
@@ -2106,6 +2332,7 @@ class ChemistryMainWindow(QMainWindow):
         *,
         selected_name: str | None = None,
     ) -> None:
+        """Populate a snapshot tree and optionally select the entry named by selected_name."""
         tree.clear()
         selected_item: QTreeWidgetItem | None = None
         for name, payload in mapping.items():
@@ -2120,6 +2347,8 @@ class ChemistryMainWindow(QMainWindow):
             tree.setCurrentItem(selected_item)
 
     def _add_payload_items(self, parent: QTreeWidgetItem, payload: Any, *, key_name: str | None = None) -> None:
+        """Recursively add dictionary/list payload values beneath a tree item with display formatting.
+        """
         if isinstance(payload, dict):
             for key, value in payload.items():
                 child = QTreeWidgetItem(
@@ -2145,6 +2374,7 @@ class ChemistryMainWindow(QMainWindow):
             parent.setText(1, _display_text(payload))
 
     def _wrap_widget(self, title: str, widget: QWidget) -> QGroupBox:
+        """Return a titled group box containing widget."""
         box = QGroupBox(title)
         layout = QVBoxLayout(box)
         layout.addWidget(widget)
@@ -2157,6 +2387,7 @@ class ChemistryMainWindow(QMainWindow):
         *,
         empty_text: str,
     ) -> None:
+        """Clear an overview layout and install supplied cards, or an empty-state label."""
         self._clear_layout(layout)
         if not cards:
             label = QLabel(empty_text)
@@ -2167,6 +2398,7 @@ class ChemistryMainWindow(QMainWindow):
             layout.addWidget(card)
 
     def _clear_layout(self, layout: QVBoxLayout | QHBoxLayout | QGridLayout) -> None:
+        """Remove nested layout contents and schedule contained Qt widgets for deletion."""
         while layout.count():
             item = layout.takeAt(0)
             child_layout = item.layout()
@@ -2183,6 +2415,8 @@ class ChemistryMainWindow(QMainWindow):
         *,
         detail: str | None = None,
     ) -> QGroupBox:
+        """Return a titled overview group containing status buttons and optional detail text.
+        """
         card = QGroupBox(title)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -2201,6 +2435,7 @@ class ChemistryMainWindow(QMainWindow):
         return card
 
     def _overview_status_button(self, text: str, state: str = "neutral") -> QPushButton:
+        """Return a noninteractive status button styled for the requested display state."""
         button = QPushButton(text)
         button.setEnabled(False)
         button.setMinimumHeight(28)
@@ -2219,6 +2454,7 @@ class ChemistryMainWindow(QMainWindow):
         return button
 
     def _overview_device_buttons(self, snapshot: dict[str, Any]) -> list[QPushButton]:
+        """Build device-kind-specific status indicators from a node snapshot."""
         kind = str(snapshot.get("kind", ""))
         state = snapshot.get("state", {})
         metadata = snapshot.get("metadata", {})
@@ -2274,6 +2510,8 @@ class ChemistryMainWindow(QMainWindow):
         return [self._overview_status_button(_format_state_summary(state if isinstance(state, dict) else {}))]
 
     def _overview_volume_button(self, snapshot: dict[str, Any]) -> QPushButton:
+        """Return a status indicator for recorded endpoint volume and optional capacity in mL.
+        """
         state = snapshot.get("state", {})
         metadata = snapshot.get("metadata", {})
         values = dict(metadata) if isinstance(metadata, dict) else {}
@@ -2290,6 +2528,7 @@ class ChemistryMainWindow(QMainWindow):
         return self._overview_status_button(text)
 
     def _overview_logger_button(self, snapshot: dict[str, Any]) -> QPushButton:
+        """Return a status indicator for the logger's active, paused, or idle state."""
         active = bool(snapshot.get("active", False))
         paused = bool(snapshot.get("paused", False))
         if active and paused:
@@ -2304,6 +2543,7 @@ class ChemistryMainWindow(QMainWindow):
         return self._overview_status_button(text, state)
 
     def _overview_experiment_button(self, snapshot: dict[str, Any]) -> QPushButton:
+        """Return a status indicator for a recipe or queue snapshot."""
         status = str(snapshot.get("status", "idle"))
         state = "active" if status == "running" else "inactive"
         if status == "paused":
@@ -2311,6 +2551,8 @@ class ChemistryMainWindow(QMainWindow):
         return self._overview_status_button(status, state)
 
     def _set_combo_items(self, combo: QComboBox, values: list[str]) -> None:
+        """Replace combo-box options without emitting change signals, preserving a valid selection.
+        """
         current = combo.currentText()
         combo.blockSignals(True)
         combo.clear()
@@ -2320,6 +2562,8 @@ class ChemistryMainWindow(QMainWindow):
         combo.blockSignals(False)
 
     def _finish_valve_action(self, panel: dict[str, Any]) -> None:
+        """Clear a valve panel's pending-edit flag and restore its helper text after success.
+        """
         panel["dirty"] = False
         panel["helper"].setText("Direct valve control is available here.")
 
@@ -2331,12 +2575,20 @@ class ChemistryMainWindow(QMainWindow):
         on_error: Any | None = None,
         reset_abort: bool = True,
     ) -> None:
+        """Run action in a daemon thread and enqueue GUI callbacks for success or error.
+
+        Call on the GUI thread. on_success receives the result; on_error receives
+        the exception. Increment the busy count and lock affected buttons until the
+        completion callback runs. reset_abort=False preserves a pending stop request.
+        """
         if reset_abort:
             self.context.run_control.reset_abort()
         self._busy_actions += 1
         self._apply_action_button_lock()
 
         def worker() -> None:
+            """Execute the captured action and enqueue result/error, completion, and refresh callbacks.
+            """
             try:
                 result = action()
             except Exception as exc:
@@ -2354,10 +2606,15 @@ class ChemistryMainWindow(QMainWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def _finish_background_task(self) -> None:
+        """Decrement the outstanding-worker count and update command-button availability."""
         self._busy_actions = max(0, self._busy_actions - 1)
         self._apply_action_button_lock()
 
     def _advance_emergency_stop(self, step: int) -> None:
+        """Advance the ordered three-button stop sequence or reset an out-of-order selection.
+
+        Trigger shutdown at step three; earlier steps expire after five seconds.
+        """
         if step != self._emergency_step + 1:
             self._reset_emergency_stop_sequence()
             return
@@ -2375,6 +2632,8 @@ class ChemistryMainWindow(QMainWindow):
             )
 
     def _reset_emergency_stop_sequence(self, sequence_token: int | None = None) -> None:
+        """Reset staged stop confirmation, ignoring callbacks with an obsolete sequence token.
+        """
         if sequence_token is not None and sequence_token != self._emergency_sequence_token:
             return
         self._emergency_sequence_token += 1
@@ -2382,6 +2641,8 @@ class ChemistryMainWindow(QMainWindow):
         self._apply_emergency_stop_sequence()
 
     def _apply_emergency_stop_sequence(self) -> None:
+        """Style and enable the next required stop button according to the current confirmation step.
+        """
         labels = ["STOP 1", "STOP 2", "STOP 3"]
         for index, button in enumerate(self.emergency_buttons):
             step = index + 1
@@ -2405,6 +2666,8 @@ class ChemistryMainWindow(QMainWindow):
                 button.setEnabled(False)
 
     def _trigger_emergency_stop(self) -> None:
+        """Set shared cancellation and dispatch emergency_stop for the topology, runners, and loggers.
+        """
         self._reset_emergency_stop_sequence()
         self.context.run_control.request_abort()
         self.move_status_label.setText("Emergency stop requested")
@@ -2423,6 +2686,7 @@ class ChemistryMainWindow(QMainWindow):
         )
 
     def _finish_emergency_stop(self, result: dict[str, Any]) -> None:
+        """Display the stop-command result returned by the shutdown worker."""
         devices = ", ".join(result.get("stopped_devices", [])) or "no devices"
         self.move_status_label.setText(f"Emergency stop sent to {devices}")
         self.reactor_status_label.setText(f"Emergency stop sent to {devices}")
@@ -2430,6 +2694,7 @@ class ChemistryMainWindow(QMainWindow):
         self.experiment_error_value.setText("Emergency stop completed")
 
     def _drain_ui_queue(self) -> None:
+        """Run all currently queued worker-completion callbacks on the GUI thread."""
         while True:
             try:
                 callback = self._ui_queue.get_nowait()
@@ -2438,6 +2703,7 @@ class ChemistryMainWindow(QMainWindow):
             callback()
 
 def build_demo_context(*, expert_mode: bool = False) -> GuiContext:
+    """Return a GUI context for EXAMPLE_SETUP without hardware handles or recipe runners."""
     topology = exp_topology.example_topology()
     return GuiContext(
         topology=topology,
@@ -2445,6 +2711,7 @@ def build_demo_context(*, expert_mode: bool = False) -> GuiContext:
     )
 
 def launch_demo() -> int:
+    """Show the example controller, enter the Qt event loop, and return its exit code."""
     app = QApplication.instance() or QApplication(sys.argv)
     window = ChemistryMainWindow(build_demo_context())
     window.show()
@@ -2454,6 +2721,10 @@ def _operation_peristaltic_kwargs(
     rpm_input: QSpinBox,
     flow_input: QDoubleSpinBox,
 ) -> dict[str, Any]:
+    """Read positive rpm and mL/min UI values into liquid-command keyword arguments.
+
+    Zero values are omitted so the command layer can resolve configured defaults.
+    """
     kwargs: dict[str, Any] = {}
     if rpm_input.value() > 0:
         kwargs["peristaltic_speed"] = rpm_input.value()
@@ -2462,6 +2733,7 @@ def _operation_peristaltic_kwargs(
     return kwargs
 
 def _inline_field(label_text: str, widget: QWidget) -> QWidget:
+    """Return a compact widget placing label_text beside the supplied input widget."""
     container = QWidget()
     layout = QHBoxLayout(container)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -2472,6 +2744,7 @@ def _inline_field(label_text: str, widget: QWidget) -> QWidget:
     return container
 
 def _stacked_field(label_text: str, widget: QWidget) -> QWidget:
+    """Return a compact widget placing label_text above the supplied input widget."""
     container = QWidget()
     layout = QVBoxLayout(container)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -2482,6 +2755,8 @@ def _stacked_field(label_text: str, widget: QWidget) -> QWidget:
     return container
 
 def _format_plan_status(plan: Any) -> str:
+    """Format a plan route with its first peristaltic action's pump, direction, rpm, and flow.
+    """
     base = plan.as_path() if hasattr(plan, "as_path") else str(plan)
     if not hasattr(plan, "actions"):
         return base
@@ -2507,6 +2782,7 @@ def _format_plan_status(plan: Any) -> str:
     return base
 
 def _format_peristaltic_settings_suffix(kwargs: dict[str, Any]) -> str:
+    """Format optional rpm and mL/min keyword settings as a status-message suffix."""
     details: list[str] = []
     if "peristaltic_speed" in kwargs:
         details.append(f"{kwargs['peristaltic_speed']} rpm")
@@ -2517,6 +2793,7 @@ def _format_peristaltic_settings_suffix(kwargs: dict[str, Any]) -> str:
     return " | " + ", ".join(details)
 
 def _format_current_step_detail(step: Any) -> str:
+    """Format a serialized recipe step's index, label/action, and arguments for display."""
     if not isinstance(step, dict):
         return "-"
     label = step.get("label")
@@ -2536,6 +2813,7 @@ def _format_current_step_detail(step: Any) -> str:
     return f"{title}\n{_display_text(kwargs)}"
 
 def _logging_actions_for_state(*, active: bool, paused: bool) -> list[str]:
+    """Return logger lifecycle action names appropriate to active and paused flags."""
     if not active:
         return ["start"]
     if paused:
@@ -2543,6 +2821,7 @@ def _logging_actions_for_state(*, active: bool, paused: bool) -> list[str]:
     return ["pause", "stop"]
 
 def _format_state_summary(state: dict[str, Any]) -> str:
+    """Format nonempty/nonzero state fields; return idle for an otherwise empty summary."""
     if not state:
         return "-"
     summary_parts: list[str] = []
@@ -2553,20 +2832,25 @@ def _format_state_summary(state: dict[str, Any]) -> str:
     return ", ".join(summary_parts) if summary_parts else "idle"
 
 def _format_float(value: float) -> str:
+    """Format a number with at most two decimal places and no trailing decimal zeros."""
     text = f"{float(value):.2f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
 
 def _on_off(value: Any) -> str:
+    """Render Python truthiness as ON or OFF for a digital-state label."""
     return "ON" if bool(value) else "OFF"
 
 def _display_text(value: Any) -> str:
+    """Convert a value to display text, formatting floats to at most two decimal places."""
     if isinstance(value, float):
         return _format_float(value)
     return str(value)
 
 def _display_payload(value: Any) -> Any:
+    """Recursively format payload floats as strings and tuples as lists for snapshot display.
+    """
     if isinstance(value, dict):
         return {key: _display_payload(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -2578,6 +2862,7 @@ def _display_payload(value: Any) -> Any:
     return value
 
 def _merged_snapshot_values(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Merge metadata and runtime state into a display dictionary, giving state precedence."""
     metadata = snapshot.get("metadata", {})
     state = snapshot.get("state", {})
     values = dict(metadata) if isinstance(metadata, dict) else {}
@@ -2586,6 +2871,8 @@ def _merged_snapshot_values(snapshot: dict[str, Any]) -> dict[str, Any]:
     return values
 
 def _pump_spinner_frame(is_running: bool, direction: Any, tick: int) -> str:
+    """Return a direction-aware text animation frame for a running pump, or a dash when stopped.
+    """
     if not is_running:
         return "-"
     cw_frames = ["|", "/", "-", "\\"]
@@ -2594,6 +2881,8 @@ def _pump_spinner_frame(is_running: bool, direction: Any, tick: int) -> str:
     return frames[tick % len(frames)]
 
 def _syringe_motion_frame(is_running: bool, direction: Any, tick: int) -> str:
+    """Return withdrawal/infusion arrow animation for a running syringe, or a dash when stopped.
+    """
     if not is_running:
         return "-"
     if str(direction).upper() == "WDR":
