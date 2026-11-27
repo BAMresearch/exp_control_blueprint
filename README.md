@@ -27,7 +27,7 @@ This repository provides Python software for automated chemistry experiments and
 
 # Hardware control & Synthesis automation setup
 
-![Example flow-through experiment setup](/pictures/Flow-Through-setup_horizontal.png)
+![Example flow-through experiment setup](/pictures/Flow-Through-setup_horizontal_boxes.png)
 
 The control software coordinates liquid transfers, reactor heating and stirring, circulation, and measurement logging. The illustration shows one possible arrangement of a reactor, pumps, a valve, and a measurement capillary. Each experiment defines its own devices and connections; the command layer then resolves operations against that configuration.
 
