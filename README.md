@@ -362,66 +362,137 @@ xdg-open saxs_data_reduction_report.html
 
 ## Directory Structure & Data Dictionary
 
-```
-exp_control_blueprint/
-├── README.md											# This scientific and technical manual
-├── experiment_control
-│	├── basic_commands.py								# Human readable and foundational instructions
-│	├── chemistry_gui.py								# Class orchestrating the GUI shown during experiments
-│	├── data_logger.py									# Class for the collection of hardware metadata (e.g. temperature and stirring rpm)
-│	├── exp_recipe.py									# Class for converting human readable commands into machine instructions
-│	├── exp_topology.py									# Class for converting a human readable topology into machine code
-│	├── Longer.py										# Machine instructions for peristaltic pumps
-│	├── magnetic_stirrer.py								# Machine instructions for magnetic stirrers and hotplates
-│	├── simulated_exp.py								# Example experiment running in simulation mode (no hardware)
-│	└── synthesis_devices.py							# Class containing commands for valves and syringe pumps
+The tree below shows the files tracked in Git. `<repository>` denotes the checkout directory, whose name may vary. Intermediate raw-data files are abbreviated with `...`; local environments, caches, and generated files that are not tracked are omitted.
+
+```text
+<repository>/
+├── .gitignore
+├── DEV_NOTES.md
+├── README.md
+├── experiment_control/
+│   ├── basic_commands.py
+│   ├── chemistry_gui.py
+│   ├── data_logger.py
+│   ├── exp_recipe.py
+│   ├── exp_topology.py
+│   ├── Longer.py
+│   ├── magnetic_stirrer.py
+│   ├── simulated_exp.py
+│   ├── synthesis_devices.py
+│   └── validation.py
+├── pictures/
+│   ├── Flow-Through-setup_horizontal.png
+│   └── Flow-Through-setup_horizontal_boxes.png
 └── SAXS_data_reduction/
-	├── METADATA.json									# Machine-readable schema (Zenodo / OSF compliant)
-	├── requirements.txt								# Python dependencies with pinned versions
-	├── saxs_reduction_pipeline_demo.py					# Standalone executable reduction pipeline
-	├── saxs_data_reduction_report.html					# Interactive, publication-ready HTML report
-	│
-	├── metadata/										# Experimental logs, motor positions, and macros
-	│   ├── spec_files/
-	│   │   └── ML_18keV_17th_March_2026.dat			# Master SPEC file (scans #1 to #300+, counters, motor positions)
-	│   └── macros/
-	│       ├── Tomasz_March_2026_FlowTop.mac			# SPEC acquisition macro for the in-situ flow-through series
-	│       ├── Tomasz_March_2026_FlowTop_restart.mac	# Restart macro for continuous acquisition
-	│       └── Tomasz_March_2026_Quartz.mac			# Alignment and quartz capillary calibration macro
-	│
-	├── calibration/									# PyFAI detector geometry, Spiger project state, and masks
-	│   ├── calib.poni									# pyFAI PONI file (18 keV, 37.33 cm distance, beam center)
-	│   ├── Start.spig									# Spiger Python pickle project file (contains Glassy Carbon factor)
-	│   ├── Start_ide.tiff								# Composite 2D detector mask (3110 x 3269 pixels)
-	│   ├── Start_rigorous_mask.tiff					# Expanded detector mask (pane dilation, dead/hot pixels)
-	│   └── Start_calibration.hdf5						# Calibration reference curves and integration bins
-	│
-	├── raw_data/										# Representative raw Eiger 9M detector files (HDF5 format)
-	│   ├── sample_scan184/								# Flow-through sample scan (Scan #184, 55 frames, ~517 MB)
-	│   │   ├── LUKU2026030601PF_000184_data_000001.h5
-	│   │   └── ... (frames 000001 to 000056)
-	│   └── background_scan063/							# Capillary buffer background scan (Scan #63, 11 frames, ~98 MB)
-	│       ├── CapillaryTop_000063_data_000001.h5
-	│       └── ... (frames 000001 to 000012)
-	│
-	├── reduced_data/									# Reduced 1D and 2D profiles with uncertainties
-	│   ├── Exp2_1/										# In-situ FlowThrough Part 1 (Scans #184 to #274)
-	│   │   ├── Diffraction/HDF5/
-	│   │   │   ├── MultiRed_All/MultiRed_All.hdf5 		# Full azimuthal integration (0°-360°)
-	│   │   │   ├── MultiRed_Equatorial/				# Equatorial sector (-45° to +45°)
-	│   │   │   └── MultiRed_Meridian/					# Meridian sector (45° to 135°)
-	│   │   └── Transmission/Txt/Transmission.txt 		# Transmission table and ion chamber counter logs
-	│   └── Exp2_2/										# In-situ FlowThrough Part 2 (Scans #275 to #292)
-	│       ├── Diffraction/HDF5/						# MultiRed_All, MultiRed_Equatorial, MultiRed_Meridian
-	│       └── Transmission/Txt/Transmission.txt
-	│
-	└── publication_figures/							# Figures in PDF and PNG format
-		├── Figure_SAXS_Reduction_Pipeline.pdf/.png		# Multi-panel overview figure (panels a-f)
-		├── step1_raw_2d_detector.pdf/.png				# Raw 2D photon counts for sample and buffer
-		├── step2_mask_application.pdf/.png				# Mask and active pixel area
-		├── step3_monitor_normalization.pdf/.png		# Flux-normalized 2D patterns
-		├── step4_background_subtraction_2d.pdf/.png	# Transmission-corrected net subtracted pattern
-		├── step4b_uncertainty_and_snr_2d.pdf/.png		# 2D analytical uncertainty map and pixel SNR
-		├── step5_azimuthal_cake_plot.pdf/.png			# 2D polar cake transformation I(q, chi)
-		└── step6_1d_integrated_profiles.pdf/.png		# Calibrated 1D profile with +/-1sigma uncertainty band
+    ├── .gitattributes
+    ├── .gitignore
+    ├── generate_empty_beamline_plot.py
+    ├── LICENSE
+    ├── METADATA.json
+    ├── requirements.txt
+    ├── saxs_data_reduction_report.html
+    ├── saxs_reduction_pipeline_demo.py
+    ├── calibration/
+    │   ├── calib.poni
+    │   ├── Start.spig
+    │   ├── Start_calibration.hdf5
+    │   ├── Start_ide.tiff
+    │   └── Start_rigorous_mask.tiff
+    ├── metadata/
+    │   ├── macros/
+    │   │   ├── Tomasz_March_2026_FlowTop.mac
+    │   │   ├── Tomasz_March_2026_FlowTop_restart.mac
+    │   │   └── Tomasz_March_2026_Quartz.mac
+    │   └── spec_files/
+    │       └── ML_18keV_17th_March_2026.dat
+    ├── publication_figures/
+    │   ├── Figure_SAXS_Reduction_Pipeline.pdf
+    │   ├── Figure_SAXS_Reduction_Pipeline.png
+    │   ├── step1_raw_2d_detector.pdf
+    │   ├── step1_raw_2d_detector.png
+    │   ├── step2_mask_application.pdf
+    │   ├── step2_mask_application.png
+    │   ├── step3_monitor_normalization.pdf
+    │   ├── step3_monitor_normalization.png
+    │   ├── step4_background_subtraction_2d.pdf
+    │   ├── step4_background_subtraction_2d.png
+    │   ├── step4_capillary_subtraction_1d.pdf
+    │   ├── step4_capillary_subtraction_1d.png
+    │   ├── step4b_uncertainty_and_snr_2d.pdf
+    │   ├── step4b_uncertainty_and_snr_2d.png
+    │   ├── step4c_empty_beamline_background.pdf
+    │   ├── step4c_empty_beamline_background.png
+    │   ├── step5_azimuthal_cake_plot.pdf
+    │   ├── step5_azimuthal_cake_plot.png
+    │   ├── step6_1d_integrated_profiles.pdf
+    │   ├── step6_1d_integrated_profiles.png
+    │   ├── step7_time_series_evolution_184_to_292.pdf
+    │   └── step7_time_series_evolution_184_to_292.png
+    ├── raw_data/
+    │   ├── background_scan063/
+    │   │   ├── CapillaryTop_000063_data_000001.h5
+    │   │   ├── ...
+    │   │   └── CapillaryTop_000063_data_000012.h5
+    │   └── sample_scan184/
+    │       ├── LUKU2026030601PF_000184_data_000001.h5
+    │       ├── ...
+    │       └── LUKU2026030601PF_000184_data_000056.h5
+    └── reduced_data/
+        ├── Exp2_1/
+        │   ├── Diffraction/
+        │   │   └── HDF5/
+        │   │       ├── MultiRed_All/
+        │   │       │   └── MultiRed_All.hdf5
+        │   │       ├── MultiRed_Equatorial/
+        │   │       │   └── MultiRed_Equatorial.hdf5
+        │   │       └── MultiRed_Meridian/
+        │   │           └── MultiRed_Meridian.hdf5
+        │   └── Transmission/
+        │       └── Txt/
+        │           └── Transmission.txt
+        └── Exp2_2/
+            ├── Diffraction/
+            │   └── HDF5/
+            │       ├── MultiRed_All/
+            │       │   └── MultiRed_All.hdf5
+            │       ├── MultiRed_Equatorial/
+            │       │   └── MultiRed_Equatorial.hdf5
+            │       └── MultiRed_Meridian/
+            │           └── MultiRed_Meridian.hdf5
+            └── Transmission/
+                └── Txt/
+                    └── Transmission.txt
 ```
+
+Descriptions are listed separately to keep the tree readable across Markdown viewers. Paths in the SAXS table are relative to `SAXS_data_reduction/`.
+
+| Repository path | Purpose |
+| :--- | :--- |
+| `README.md` | Hardware-control documentation, SAXS workflow, and repository reference. |
+| `DEV_NOTES.md` | Development and maintenance notes. |
+| `.gitignore` | Exclusion rules for untracked local files. |
+| `experiment_control/` | Device drivers, topology and recipe execution, GUI, logging, validation, and simulation. See [Software architecture](#software-architecture) for individual module descriptions. |
+| `pictures/` | Flow-through setup illustrations used in the documentation. |
+| `SAXS_data_reduction/` | SAXS analysis scripts, experimental data, calibration files, and publication outputs. |
+
+| SAXS path | Purpose |
+| :--- | :--- |
+| `.gitattributes` | Git attributes for files in the SAXS subtree. |
+| `.gitignore` | Additional exclusion rules for local SAXS files. |
+| `LICENSE` | Licensing terms for the SAXS materials. |
+| `METADATA.json` | Machine-readable dataset metadata and provenance. |
+| `requirements.txt` | Python dependencies with minimum version requirements. |
+| `saxs_reduction_pipeline_demo.py` | Data-reduction demonstration and figure generation. |
+| `generate_empty_beamline_plot.py` | Additional figure generation for the empty-beamline background comparison. |
+| `saxs_data_reduction_report.html` | Interactive report describing the reduction workflow and results. |
+| `metadata/spec_files/` | SPEC acquisition log with scan metadata, counters, and motor positions. |
+| `metadata/macros/` | SPEC macros for flow-through acquisition, restart, and quartz measurements. |
+| `calibration/` | Detector geometry (`calib.poni`), Spiger project (`Start.spig`), TIFF masks, and HDF5 calibration data. |
+| `raw_data/sample_scan184/` | Sample scan #184: 56 HDF5 files numbered `000001` through `000056`. These are file counts, not a count of detector frames. |
+| `raw_data/background_scan063/` | Capillary background scan #63: 12 HDF5 files numbered `000001` through `000012`. These are file counts, not a count of detector frames. |
+| `reduced_data/Exp2_1/` and `reduced_data/Exp2_2/` | Reduced diffraction data and transmission tables for the two experimental series. |
+| `reduced_data/Exp2_*/Diffraction/HDF5/` | HDF5 profiles for full azimuthal integration (`MultiRed_All`), the equatorial sector (`MultiRed_Equatorial`), and the meridian sector (`MultiRed_Meridian`). Each subdirectory contains its correspondingly named HDF5 file. |
+| `reduced_data/Exp2_*/Transmission/Txt/Transmission.txt` | Transmission tables for the corresponding experimental series. |
+| `publication_figures/` | PDF and PNG figures covering the reduction pipeline, background comparisons, uncertainty analysis, and time-series evolution. |
+
+`Exp2_*` in the table refers to both `Exp2_1` and `Exp2_2`.
